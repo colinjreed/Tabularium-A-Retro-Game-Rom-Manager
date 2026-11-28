@@ -292,15 +292,49 @@ impl RomApp {
                     let mut msg = format!("Renamed {} ROM(s).", report.applied);
                     if !report.conflicts.is_empty() {
                         msg += &format!(
-                            " {} skipped because the name was taken.",
+                            " {} skipped because the name was taken: they're listed in Clean up, \
+                             to merge or move to the Trash.",
                             report.conflicts.len()
+                        );
+                    }
+                    if !report.errors.is_empty() {
+                        msg += &format!(
+                            " {} couldn't be renamed: {}",
+                            report.errors.len(),
+                            report.errors[0]
                         );
                     }
                     self.notify(msg);
                     self.clean.rename = None;
+                    self.clean.conflicts = report.conflicts;
                 } else {
                     self.clean.rename = Some(report);
                 }
+            }
+            Some(JobOutput::Resolved(r)) => {
+                self.reload();
+                self.clean
+                    .conflicts
+                    .retain(|c| !r.done.contains(&c.change.rom.id));
+                let mut parts = vec![];
+                if r.merged > 0 {
+                    parts.push(format!("Merged {} duplicate(s)", r.merged));
+                }
+                if r.trashed > 0 {
+                    parts.push(format!("moved {} to the Trash", r.trashed));
+                }
+                let mut msg = if parts.is_empty() {
+                    "Nothing changed.".to_string()
+                } else {
+                    format!(
+                        "{}. Restore or empty them from Library > Trash.",
+                        parts.join(", ")
+                    )
+                };
+                if let Some(e) = r.errors.first() {
+                    msg += &format!(" {} couldn't be done: {e}", r.errors.len());
+                }
+                self.notify(msg);
             }
             Some(JobOutput::BiosImport(r)) => {
                 self.bios.import_result = Some(r);

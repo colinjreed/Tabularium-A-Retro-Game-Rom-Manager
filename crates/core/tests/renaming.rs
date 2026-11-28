@@ -222,3 +222,91 @@ fn demo_numbered_library() {
     let lib = Library::create(&dir.join("lib")).unwrap();
     import(&lib, &[src], &ImportOptions::default(), &Silent).unwrap();
 }
+
+#[test]
+fn taken_names_can_be_merged_or_trashed() {
+    use tabularium_core::rename::{resolve_conflicts, Resolution};
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    // An unlisted dump already has Sonic's official name; the listed one
+    // arrives numbered.
+    write(
+        &src.join("a/Sonic The Hedgehog (USA, Europe).md"),
+        b"an older, unlisted sonic dump",
+    );
+    write(&src.join("b/001 Sonic.md"), SONIC);
+    // Numbered copies of games already in the library under the plain name.
+    write(&src.join("c/0001 - Gunstar.md"), b"gunstar one");
+    write(&src.join("d/Gunstar.md"), b"gunstar two");
+    write(&src.join("e/0002 - Columns.md"), b"columns one");
+    write(&src.join("f/Columns.md"), b"columns two");
+    let lib = Library::create(&tmp.path().join("lib")).unwrap();
+    import(&lib, &[src], &ImportOptions::default(), &Silent).unwrap();
+    let numbered = lib
+        .active()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.stem == "0001 - Gunstar")
+        .unwrap();
+    lib.add_tag(&[numbered.id], "favourites").unwrap();
+    lib.set_played(&[numbered.id], 1).unwrap();
+
+    let mut dats = Dats::new(tmp.path().join("cache"), fake_net());
+    let rep = fix_library(&lib, Some(&mut dats), true, true, &Silent).unwrap();
+    assert_eq!(rep.applied, 0);
+    assert_eq!(rep.conflicts.len(), 3, "{:?}", rep.conflicts);
+    let by = |stem: &str| {
+        rep.conflicts
+            .iter()
+            .find(|c| c.change.rom.stem == stem)
+            .unwrap()
+            .clone()
+    };
+    let sonic = by("001 Sonic");
+    assert_eq!(
+        sonic.holder.as_ref().unwrap().stem,
+        "Sonic The Hedgehog (USA, Europe)"
+    );
+    assert!(!sonic.same_content);
+    // The listed dump wins the name over the unlisted one.
+    assert!(!sonic.keeps_holder());
+    assert!(by("0001 - Gunstar").keeps_holder());
+
+    let merged = resolve_conflicts(
+        &lib,
+        &[sonic.clone(), by("0001 - Gunstar")],
+        Resolution::Merge,
+        &Silent,
+    )
+    .unwrap();
+    assert_eq!((merged.merged, merged.errors.len()), (2, 0), "{merged:?}");
+    let trashed =
+        resolve_conflicts(&lib, &[by("0002 - Columns")], Resolution::Trash, &Silent).unwrap();
+    assert_eq!(trashed.trashed, 1);
+
+    let active = lib.active().unwrap();
+    let mut stems: Vec<&str> = active.iter().map(|r| r.stem.as_str()).collect();
+    stems.sort();
+    assert_eq!(
+        stems,
+        ["Columns", "Gunstar", "Sonic The Hedgehog (USA, Europe)"]
+    );
+    let sonic_now = active.iter().find(|r| r.stem.starts_with("Sonic")).unwrap();
+    assert_eq!(
+        sonic_now.id, sonic.change.rom.id,
+        "the listed dump was kept"
+    );
+    assert_eq!(
+        fs::read(
+            lib.root
+                .join("roms/genesis/Sonic The Hedgehog (USA, Europe).md")
+        )
+        .unwrap(),
+        SONIC
+    );
+    let gunstar = active.iter().find(|r| r.stem == "Gunstar").unwrap();
+    assert!(gunstar.tags.contains("favourites"));
+    assert_eq!(gunstar.played, 1);
+    // Nothing deleted: the copies that went are in the Trash.
+    assert_eq!(lib.roms(&[], "trashed").unwrap().len(), 3);
+}

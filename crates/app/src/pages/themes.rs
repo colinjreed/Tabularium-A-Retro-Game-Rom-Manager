@@ -28,6 +28,7 @@ impl RomApp {
                         ui.visuals().widgets.noninteractive.bg_stroke
                     };
                     let resp = egui::Frame::group(ui.style())
+                        .fill(themes::card_fill().unwrap_or_default())
                         .stroke(stroke)
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {

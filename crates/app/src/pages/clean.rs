@@ -5,11 +5,14 @@ use egui::{RichText, Ui};
 use std::collections::BTreeMap;
 use tabularium_core::filters::{self, FilterSpec, Rejected};
 use tabularium_core::library::Library;
+use tabularium_core::rename::{Conflict, Resolution};
 use tabularium_core::{human_size, systems};
 
 #[derive(Default)]
 pub struct CleanPage {
     pub rename: Option<tabularium_core::rename::FixReport>,
+    /// ROMs whose new name was taken, from the last rename.
+    pub conflicts: Vec<tabularium_core::rename::Conflict>,
     pub spec: FilterSpec,
     pub systems: Vec<String>,
     pub results: Option<Vec<Rejected>>,
@@ -114,6 +117,10 @@ impl RomApp {
 
     fn clean_results(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
+        if !self.clean.conflicts.is_empty() {
+            self.taken_names(ui);
+            return;
+        }
         if let Some(rep) = &self.clean.rename {
             if rep.changes.is_empty() {
                 ui.label(
@@ -273,6 +280,114 @@ impl RomApp {
                 Err(e) => JobOutput::Error(e.to_string()),
             },
         ));
+    }
+
+    /// ROMs that couldn't take their new name, with what to do about them.
+    fn taken_names(&mut self, ui: &mut Ui) {
+        let list = &self.clean.conflicts;
+        let same = list.iter().filter(|c| c.same_content).count();
+        ui.label(
+            RichText::new(format!("{} name(s) already taken", list.len()))
+                .strong()
+                .size(crate::themes::fs(15.0)),
+        );
+        ui.label(
+            "These ROMs couldn't take their new name because another ROM in the library \
+             already has it. Usually it's the same game twice.",
+        );
+        if same > 0 {
+            ui.label(format!("{same} of them are identical files."));
+        }
+        ui.label(
+            RichText::new(
+                "Merge keeps one copy and gives it the other's tags, play history and artwork. \
+                 It keeps the copy that's already named, unless only the other one matches the \
+                 official list. Trash moves the ROM that couldn't be renamed to the Trash. \
+                 Either way nothing is deleted until you empty the Trash.",
+            )
+            .weak(),
+        );
+        let mut action: Option<(Vec<Conflict>, Resolution)> = None;
+        let idle = !self.busy();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(idle, egui::Button::new(RichText::new("Merge all").strong()))
+                .clicked()
+            {
+                action = Some((list.clone(), Resolution::Merge));
+            }
+            if ui
+                .add_enabled(idle, egui::Button::new("Move all to Trash"))
+                .clicked()
+            {
+                action = Some((list.clone(), Resolution::Trash));
+            }
+            if ui.button("Close").clicked() {
+                action = Some((vec![], Resolution::Trash));
+            }
+        });
+        ui.separator();
+        egui::Grid::new("taken-names")
+            .striped(true)
+            .num_columns(1)
+            .show(ui, |ui| {
+                for c in list.iter().take(3000) {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&c.change.rom.stem).weak());
+                        ui.label(format!("> {}", c.change.new_stem));
+                        let what = match &c.holder {
+                            None => "A file that isn't in the library has this name.".to_string(),
+                            Some(_) if c.same_content => {
+                                "Identical to the ROM that has the name.".to_string()
+                            }
+                            Some(_) if c.keeps_holder() => {
+                                "A different file has the name; merge keeps that one.".to_string()
+                            }
+                            Some(_) => "A different, unlisted file has the name; merge keeps \
+                                        this one, which matches the official list."
+                                .to_string(),
+                        };
+                        ui.label(RichText::new(what).small());
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(idle && c.holder.is_some(), egui::Button::new("Merge"))
+                                .clicked()
+                            {
+                                action = Some((vec![c.clone()], Resolution::Merge));
+                            }
+                            if ui.add_enabled(idle, egui::Button::new("Trash")).clicked() {
+                                action = Some((vec![c.clone()], Resolution::Trash));
+                            }
+                        });
+                    });
+                    ui.end_row();
+                }
+            });
+        if let Some((list, how)) = action {
+            if list.is_empty() {
+                self.clean.conflicts.clear();
+            } else {
+                self.start_resolve(ui.ctx(), list, how);
+            }
+        }
+    }
+
+    fn start_resolve(&mut self, ctx: &egui::Context, list: Vec<Conflict>, how: Resolution) {
+        let Some(root) = self.library_root() else {
+            return;
+        };
+        let title = match how {
+            Resolution::Merge => "Merging duplicates",
+            Resolution::Trash => "Moving to the Trash",
+        };
+        self.job = Some(Job::spawn(title, ctx, move |rep| {
+            match Library::open(&root)
+                .and_then(|lib| tabularium_core::rename::resolve_conflicts(&lib, &list, how, rep))
+            {
+                Ok(r) => JobOutput::Resolved(r),
+                Err(e) => JobOutput::Error(e.to_string()),
+            }
+        }));
     }
 
     fn start_rename(&mut self, ctx: &egui::Context, apply: bool) {

@@ -574,6 +574,11 @@ pub fn ready_text() -> &'static str {
         .unwrap_or("Ready")
 }
 
+/// A backing for cards, for themes whose page is see-through.
+pub fn card_fill() -> Option<Color32> {
+    (theme(current()).fx == Fx::Circuit).then_some(ca(0x22103f, 185))
+}
+
 /// How much of what's under the panels shows through them (0 opaque, 1
 /// clear), from the current theme's panel colour.
 pub(crate) fn see_through() -> f32 {
@@ -1104,6 +1109,10 @@ pub fn paint_panel(ui: &mut Ui, area: Area, tex: &mut Textures) {
         (Fx::Cyberdeck, _) => {}
         // See-through plastic: just a sheen, so the board stays visible.
         (Fx::Circuit, _) => {
+            if area == Area::Main {
+                // Thicker plastic over the page, so text reads clearly.
+                painter.rect_filled(ui.clip_rect(), 0, ca(0x2e1858, 90));
+            }
             vgrad(
                 painter,
                 rect,

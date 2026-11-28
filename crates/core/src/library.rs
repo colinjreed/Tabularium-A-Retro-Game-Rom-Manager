@@ -860,6 +860,64 @@ impl Library {
         Ok(true)
     }
 
+    /// Where `relocate_rom` would put this ROM, relative to the library root.
+    pub fn target_path(&self, rom: &Rom, system: &str, new_stem: &str) -> String {
+        let (_, ext) = split_name(Path::new(&rom.path));
+        format!("roms/{system}/{}{ext}", naming::safe_filename(new_stem))
+    }
+
+    /// The ROM whose main file is at this path (relative to the root), if any.
+    pub fn find_by_path(&self, relpath: &str) -> Result<Option<Rom>> {
+        let found = self
+            .db
+            .query_row(
+                "SELECT id FROM roms WHERE path = ?1 COLLATE NOCASE ORDER BY status = 'active' DESC",
+                [relpath],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?;
+        found.map(|id| self.get(id)).transpose()
+    }
+
+    /// Give `keep` what we know about `other`, a copy of the same game: its
+    /// tags, play history, genre, and artwork `keep` doesn't have.
+    pub fn merge_details(&self, keep: i64, other: &Rom) -> Result<()> {
+        for t in &other.tags {
+            self.add_tag(&[keep], t)?;
+        }
+        self.db.execute(
+            "UPDATE roms SET played = MAX(played, ?1), play_count = MAX(play_count, ?2), \
+             last_played = CASE WHEN ?3 IS NULL THEN last_played ELSE MAX(COALESCE(last_played, 0), ?3) END, \
+             genre = COALESCE(genre, ?4) WHERE id = ?5",
+            params![
+                other.played as i64,
+                other.play_count as i64,
+                other.last_played,
+                other.genre,
+                keep
+            ],
+        )?;
+        let kept = self.get(keep)?;
+        let have = self.media(keep)?;
+        for (kind, path) in self.media(other.id)? {
+            if have.contains_key(&kind) {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .map(|e| e.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let target = self
+                .media_dir(&kept.system, &kind)
+                .join(format!("{}.{ext}", kept.stem));
+            fs::create_dir_all(target.parent().unwrap())?;
+            if move_file(&path, &target).is_ok() {
+                self.set_media(keep, &kind, Some(&target), None)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Record an arcade set's full name and re-derive its title, region and flags.
     pub fn set_alt_name(&self, rom_id: i64, full_name: &str) -> Result<()> {
         let mut p = naming::parse_arcade(full_name);

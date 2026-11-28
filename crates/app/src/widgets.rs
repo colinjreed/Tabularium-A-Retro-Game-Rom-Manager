@@ -80,7 +80,11 @@ pub fn err_color(ui: &Ui) -> Color32 {
 
 /// A card-like frame for grouping controls.
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    egui::Frame::group(ui.style())
+    let mut frame = egui::Frame::group(ui.style());
+    if let Some(fill) = crate::themes::card_fill() {
+        frame = frame.fill(fill);
+    }
+    frame
         .inner_margin(egui::Margin::same(12))
         .corner_radius(6.0)
         .show(ui, |ui| {
