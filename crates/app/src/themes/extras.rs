@@ -220,6 +220,8 @@ enum ButtonShape {
     Neon,
     /// Cut corners and a glow.
     Chamfer,
+    /// A keyboard key: a darker skirt round a lighter top.
+    Key,
 }
 
 fn button_shape(id: ThemeId) -> ButtonShape {
@@ -227,7 +229,8 @@ fn button_shape(id: ThemeId) -> ButtonShape {
         ThemeId::Standard => ButtonShape::Plain,
         ThemeId::Nes | ThemeId::Famicom | ThemeId::AtomicPurple => ButtonShape::Bevel,
         ThemeId::GameBoy | ThemeId::GameCube => ButtonShape::Pill,
-        ThemeId::Commodore64 | ThemeId::VirtualBoy => ButtonShape::Inverse,
+        ThemeId::Commodore64 => ButtonShape::Key,
+        ThemeId::VirtualBoy => ButtonShape::Inverse,
         ThemeId::ArcadeCrt => ButtonShape::Neon,
         ThemeId::Cyberpunk => ButtonShape::Chamfer,
     }
@@ -256,9 +259,13 @@ fn paint_button(painter: &Painter, rect: Rect, t: &Theme, selected: bool, hovere
         }
         return;
     }
-    let hover_fill = mix(p.panel, p.accent, 0.22).to_opaque();
+    let (bg, sel, hover) = match t.side {
+        Some(s) => (s.bg, s.sel, s.sel),
+        None => (p.panel, p.sel, p.accent),
+    };
+    let hover_fill = mix(bg, hover, if t.side.is_some() { 0.3 } else { 0.22 }).to_opaque();
     let fill = if selected {
-        p.sel
+        sel
     } else if hovered {
         hover_fill
     } else {
@@ -310,6 +317,20 @@ fn paint_button(painter: &Painter, rect: Rect, t: &Theme, selected: bool, hovere
                 egui::StrokeKind::Inside,
             );
         }
+        ButtonShape::Key => {
+            painter.rect_filled(rect.translate(Vec2::new(0.0, 2.0)), 3, shadow);
+            painter.rect_filled(rect, 3, mix(fill, Color32::BLACK, 0.3));
+            let top = Rect::from_min_max(
+                rect.min + Vec2::new(5.0, 2.0),
+                rect.max - Vec2::new(5.0, 5.0),
+            );
+            painter.rect_filled(top, 3, mix(fill, Color32::WHITE, 0.06));
+            painter.hline(
+                top.x_range(),
+                top.top() + 0.5,
+                Stroke::new(1.0, Color32::from_white_alpha(30)),
+            );
+        }
         ButtonShape::Chamfer => {
             let k = 8.0;
             painter.add(Shape::convex_polygon(
@@ -346,9 +367,9 @@ pub fn nav_item(ui: &mut Ui, selected: bool, icon: Icon, emoji: &str, text: &str
             ui.visuals().text_color()
         }
     } else if selected {
-        t.p.sel_fg
+        t.side.map_or(t.p.sel_fg, |s| s.sel_ink)
     } else {
-        t.p.fg
+        t.side.map_or(t.p.fg, |s| s.ink)
     };
     let icon_rect = Rect::from_min_size(
         Pos2::new(rect.left() + 10.0, rect.center().y - 12.0),
@@ -385,18 +406,15 @@ pub fn paint_side_art(painter: &Painter, area: Rect) {
     if s < 70.0 || t.id == ThemeId::Standard {
         return;
     }
+    if super::consoles::side_art(painter, area, t.fx) {
+        return;
+    }
     let col = t.p.fg.gamma_multiply(if t.dark { 0.16 } else { 0.22 });
     let st = Stroke::new(2.0, col);
     let b = Rect::from_center_size(
         Pos2::new(area.center().x, area.bottom() - 8.0 - s / 2.0),
         Vec2::splat(s),
     );
-    let at = |x: f32, y: f32| Pos2::new(b.left() + x * s, b.top() + y * s);
-    let dpad = |c: Pos2, arm: f32| {
-        let th = arm * 0.7;
-        painter.rect_filled(Rect::from_center_size(c, Vec2::new(arm * 2.6, th)), 1, col);
-        painter.rect_filled(Rect::from_center_size(c, Vec2::new(th, arm * 2.6)), 1, col);
-    };
     match t.id {
         ThemeId::AtomicPurple => {
             // A speaker grille moulded into the case: staggered holes in a
@@ -586,49 +604,6 @@ pub fn paint_side_art(painter: &Painter, area: Rect) {
                 Stroke::new(1.0, Color32::from_white_alpha(30)),
             );
         }
-        ThemeId::GameBoy => {
-            let w = s * 0.66;
-            let body = Rect::from_center_size(b.center(), Vec2::new(w, s));
-            let x = |f: f32| body.left() + f * w;
-            let y = |f: f32| body.top() + f * s;
-            painter.rect_stroke(
-                body,
-                CornerRadius {
-                    nw: 8,
-                    ne: 8,
-                    sw: 8,
-                    se: 30,
-                },
-                st,
-                egui::StrokeKind::Middle,
-            );
-            let bezel = Rect::from_min_max(Pos2::new(x(0.1), y(0.07)), Pos2::new(x(0.9), y(0.48)));
-            painter.rect_stroke(bezel, 4, st, egui::StrokeKind::Middle);
-            painter.rect_stroke(bezel.shrink(w * 0.12), 0, st, egui::StrokeKind::Middle);
-            dpad(Pos2::new(x(0.26), y(0.66)), w * 0.08);
-            painter.circle_filled(Pos2::new(x(0.66), y(0.68)), w * 0.075, col);
-            painter.circle_filled(Pos2::new(x(0.84), y(0.62)), w * 0.075, col);
-            for f in [0.38, 0.56] {
-                painter.rect_filled(
-                    Rect::from_center_size(
-                        Pos2::new(x(f), y(0.82)),
-                        Vec2::new(w * 0.13, s * 0.025),
-                    ),
-                    3,
-                    col,
-                );
-            }
-            for i in 0..4 {
-                let o = i as f32 * 0.045;
-                painter.line_segment(
-                    [
-                        Pos2::new(x(0.68 + o), y(0.96)),
-                        Pos2::new(x(0.8 + o), y(0.86)),
-                    ],
-                    st,
-                );
-            }
-        }
         ThemeId::Nes => {
             // The console's front: a grey ledge, then the black panel with
             // the power light, POWER and RESET buttons and the two
@@ -773,118 +748,6 @@ pub fn paint_side_art(painter: &Painter, area: Rect) {
                 }
             }
         }
-        ThemeId::Famicom => {
-            let body = Rect::from_min_max(at(0.0, 0.5), at(1.0, 0.96));
-            painter.rect_stroke(body, 4, st, egui::StrokeKind::Middle);
-            painter.rect_stroke(body.shrink(6.0), 2, st, egui::StrokeKind::Middle);
-            dpad(at(0.19, 0.73), s * 0.055);
-            for f in [0.42, 0.56] {
-                painter.rect_filled(
-                    Rect::from_center_size(at(f, 0.77), Vec2::new(s * 0.1, s * 0.03)),
-                    3,
-                    col,
-                );
-            }
-            painter.circle_filled(at(0.74, 0.77), s * 0.055, col);
-            painter.circle_filled(at(0.88, 0.77), s * 0.055, col);
-            // The cable.
-            painter.add(Shape::line(
-                vec![at(0.5, 0.5), at(0.5, 0.35), at(0.62, 0.2), at(0.6, 0.05)],
-                st,
-            ));
-        }
-        ThemeId::Commodore64 => {
-            let pts = vec![at(0.0, 0.92), at(1.0, 0.92), at(0.95, 0.55), at(0.05, 0.55)];
-            painter.add(Shape::closed_line(pts, st));
-            for row in 0..4 {
-                let y = 0.6 + row as f32 * 0.075;
-                let inset = 0.09 + row as f32 * 0.012;
-                for k in 0..10 {
-                    let x = inset + k as f32 * ((1.0 - 2.0 * inset) / 10.0);
-                    painter.rect_filled(
-                        Rect::from_min_size(at(x + 0.008, y), Vec2::new(s * 0.068, s * 0.05)),
-                        1,
-                        col,
-                    );
-                }
-            }
-            for (i, hex) in [0xe04040, 0xe09030, 0xe0d040, 0x40b060, 0x4060e0]
-                .iter()
-                .enumerate()
-            {
-                let x = 0.55 + i as f32 * 0.07;
-                painter.add(Shape::convex_polygon(
-                    vec![
-                        at(x, 0.5),
-                        at(x + 0.05, 0.5),
-                        at(x + 0.17, 0.25),
-                        at(x + 0.12, 0.25),
-                    ],
-                    c(*hex).gamma_multiply(0.35),
-                    Stroke::NONE,
-                ));
-            }
-        }
-        ThemeId::ArcadeCrt => {
-            let base = Rect::from_center_size(at(0.28, 0.9), Vec2::new(s * 0.36, s * 0.1));
-            painter.rect_stroke(base, 12, st, egui::StrokeKind::Middle);
-            painter.line_segment([at(0.28, 0.88), at(0.24, 0.52)], Stroke::new(4.0, col));
-            painter.circle_filled(at(0.235, 0.47), s * 0.09, col);
-            for (x, y) in [
-                (0.6, 0.72),
-                (0.75, 0.68),
-                (0.9, 0.66),
-                (0.6, 0.88),
-                (0.75, 0.84),
-                (0.9, 0.82),
-            ] {
-                painter.circle_stroke(at(x, y), s * 0.055, st);
-                painter.circle_filled(at(x, y), s * 0.03, col);
-            }
-        }
-        ThemeId::VirtualBoy => {
-            let hz = 0.35;
-            let vp = at(0.5, hz);
-            for i in 0..=8 {
-                let x = -0.4 + i as f32 * 0.225;
-                painter.line_segment([vp, at(x, 1.0)], Stroke::new(1.0, col));
-            }
-            for k in 1..=7 {
-                let f = (k as f32 / 7.0).powi(2);
-                let y = hz + (1.0 - hz) * f;
-                painter.line_segment([at(0.0, y), at(1.0, y)], Stroke::new(1.0, col));
-            }
-            painter.circle_stroke(at(0.5, 0.2), s * 0.12, st);
-        }
-        ThemeId::GameCube => {
-            let iso = |x: f32, y: f32, z: f32| {
-                b.center() + Vec2::new((x - z) * 0.866, (x + z) * 0.5 - y) * (s * 0.3)
-            };
-            for (k, a) in [(1.0, 1.0), (0.55, 0.6)] {
-                let p = |x: f32, y: f32, z: f32| iso(x * k, y * k, z * k);
-                let col = col.gamma_multiply(a);
-                let st = Stroke::new(2.0, col);
-                let top = [
-                    p(-1., 1., -1.),
-                    p(1., 1., -1.),
-                    p(1., 1., 1.),
-                    p(-1., 1., 1.),
-                ];
-                let bot = [
-                    p(-1., -1., -1.),
-                    p(1., -1., -1.),
-                    p(1., -1., 1.),
-                    p(-1., -1., 1.),
-                ];
-                for i in 0..4 {
-                    painter.line_segment([top[i], top[(i + 1) % 4]], st);
-                    painter.line_segment([bot[i], bot[(i + 1) % 4]], st);
-                    if i != 0 {
-                        painter.line_segment([top[i], bot[i]], st);
-                    }
-                }
-            }
-        }
         ThemeId::Cyberpunk => {
             let ctr = b.center();
             for (r, w) in [(0.48, 1.5), (0.34, 1.0), (0.2, 1.0)] {
@@ -906,7 +769,7 @@ pub fn paint_side_art(painter: &Painter, area: Rect) {
                 );
             }
         }
-        ThemeId::Standard => {}
+        _ => {}
     }
 }
 

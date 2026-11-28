@@ -11,6 +11,20 @@
     light, POWER and RESET buttons and both controller ports;
   - the main area set into the grey case like an inset, and a grey status
     bar.
+- **Game Boy, Commodore 64, Arcade CRT, Virtual Boy, Famicom and GameCube
+  themes** get the same treatment, each built from its own hardware:
+  - Game Boy: grey case, the green dot-matrix screen in its bezel with the
+    pinstripes and battery light, and the D-pad, A/B, Select/Start and
+    speaker slots;
+  - Commodore 64: the breadbin case, its blue screen on a TV, the rainbow
+    badge, power light and a corner of the keyboard;
+  - Arcade CRT: black laminate with T-molding, a backlit marquee, the
+    monitor behind black glass, the control panel and a lit coin door;
+  - Virtual Boy: red and black plastic, the view through the visor with its
+    wireframe floor, and the two-D-pad controller;
+  - Famicom: cream case, maroon trim, the gold label and controller I;
+  - GameCube: indigo plastic with the disc lid's rim, the controller and
+    the four controller ports.
 
 ## 0.2.6
 
