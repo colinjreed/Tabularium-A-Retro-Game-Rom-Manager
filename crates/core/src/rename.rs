@@ -100,11 +100,31 @@ pub struct NameChange {
     pub why: &'static str,
 }
 
+/// A ROM that couldn't take its new name because another file already has it.
+#[derive(Debug, Clone)]
+pub struct Conflict {
+    pub change: NameChange,
+    /// The library ROM that already has the name; None if the file isn't one
+    /// of the library's.
+    pub holder: Option<Rom>,
+    /// Both files have the same contents: the same game twice.
+    pub same_content: bool,
+}
+
+impl Conflict {
+    /// Which copy a merge keeps: the one already named, unless this ROM
+    /// matched the official list by checksum and the other file doesn't.
+    pub fn keeps_holder(&self) -> bool {
+        self.same_content || self.change.why != "official name"
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct FixReport {
     pub changes: Vec<NameChange>,
     pub applied: usize,
-    pub conflicts: Vec<String>,
+    pub conflicts: Vec<Conflict>,
+    pub errors: Vec<String>,
     pub checked: usize,
 }
 
@@ -197,15 +217,110 @@ pub fn fix_library(
             rep.progress(i, n, &c.new_stem);
             match lib.relocate_rom(&c.rom, &c.new_system, &c.new_stem) {
                 Ok(true) => report.applied += 1,
-                Ok(false) => report.conflicts.push(format!(
-                    "{} -> {} (name already taken)",
-                    c.rom.stem, c.new_stem
-                )),
-                Err(e) => report.conflicts.push(format!("{}: {e}", c.rom.stem)),
+                Ok(false) => {
+                    let holder = lib
+                        .find_by_path(&lib.target_path(&c.rom, &c.new_system, &c.new_stem))?
+                        .filter(|h| h.id != c.rom.id);
+                    let same_content = holder
+                        .as_ref()
+                        .is_some_and(|h| h.crc.is_some() && h.crc == c.rom.crc);
+                    report.conflicts.push(Conflict {
+                        change: c.clone(),
+                        holder,
+                        same_content,
+                    });
+                }
+                Err(e) => report.errors.push(format!("{}: {e}", c.rom.stem)),
             }
         }
         lib.commit()?;
     }
     rep.progress(1, 1, "Done");
     Ok(report)
+}
+
+/// What to do with ROMs whose new name was taken.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Resolution {
+    /// Keep one copy, with the other's tags, play history and artwork; the
+    /// other goes to the Trash.
+    Merge,
+    /// Move the ROM that couldn't be renamed to the Trash.
+    Trash,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ResolveReport {
+    pub merged: usize,
+    pub trashed: usize,
+    /// Ids of the renamed-ROM side of each conflict dealt with.
+    pub done: Vec<i64>,
+    pub errors: Vec<String>,
+}
+
+/// Merge or trash the ROMs that couldn't be renamed. Nothing is deleted:
+/// the copies that go are in the library's Trash.
+pub fn resolve_conflicts(
+    lib: &Library,
+    conflicts: &[Conflict],
+    how: Resolution,
+    rep: &dyn Reporter,
+) -> Result<ResolveReport> {
+    let mut out = ResolveReport::default();
+    lib.begin()?;
+    let n = conflicts.len();
+    for (i, c) in conflicts.iter().enumerate() {
+        if rep.cancelled() {
+            break;
+        }
+        rep.progress(i, n, &c.change.rom.stem);
+        match resolve_one(lib, c, how) {
+            Ok(merged) => {
+                if merged {
+                    out.merged += 1;
+                } else {
+                    out.trashed += 1;
+                }
+                out.done.push(c.change.rom.id);
+            }
+            Err(e) => out.errors.push(format!("{}: {e}", c.change.rom.stem)),
+        }
+    }
+    lib.commit()?;
+    rep.progress(1, 1, "Done");
+    Ok(out)
+}
+
+/// Returns true if merged, false if trashed.
+fn resolve_one(lib: &Library, c: &Conflict, how: Resolution) -> Result<bool> {
+    let rom = lib.get(c.change.rom.id)?;
+    if rom.status != "active" {
+        return Err(crate::Error::Other("it's no longer in the library".into()));
+    }
+    let holder = match &c.holder {
+        Some(h) => Some(lib.get(h.id)?).filter(|h| h.status == "active"),
+        None => None,
+    };
+    if how == Resolution::Trash {
+        let of = holder.as_ref().map_or(&c.change.new_stem, |h| &h.stem);
+        lib.trash(&rom, &format!("duplicate of {of}"))?;
+        return Ok(false);
+    }
+    let Some(holder) = holder else {
+        return Err(crate::Error::Other(
+            "the file with that name isn't one of the library's; move it away or use Trash".into(),
+        ));
+    };
+    if c.keeps_holder() {
+        lib.merge_details(holder.id, &rom)?;
+        lib.trash(&rom, &format!("merged into {}", holder.stem))?;
+    } else {
+        // This ROM is the checked copy: it takes the name, the other goes.
+        lib.trash(&holder, &format!("replaced by {}", c.change.new_stem))?;
+        if !lib.relocate_rom(&rom, &c.change.new_system, &c.change.new_stem)? {
+            return Err(crate::Error::Other("the name is still taken".into()));
+        }
+        lib.merge_details(rom.id, &holder)?;
+    }
+    Ok(true)
 }

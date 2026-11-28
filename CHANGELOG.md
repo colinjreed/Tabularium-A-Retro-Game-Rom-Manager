@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.8
+
+### New
+- **Names already taken.** When **Clean up → Find names to fix** can't rename
+  a ROM because another ROM already has that name, Clean up now lists them,
+  saying whether the two are identical files, with:
+  - **Merge**: keeps one copy and gives it the other's tags, play history,
+    genre and artwork. It keeps the copy that's already named, unless only
+    the other one matches the official list;
+  - **Trash**: moves the ROM that couldn't be renamed to the Trash.
+
+  Each works on one ROM or all of them. Nothing is deleted until you empty
+  the Trash.
+
+### Improved
+- **Atomic Purple** is easier to read: the page is frosted more heavily
+  over the circuit board, and cards (including the theme picker's) have a
+  more solid backing. The sidebar still shows the board.
+
 ## 0.2.7
 
 ### Improved

@@ -33,6 +33,8 @@ pub enum JobOutput {
         report: tabularium_core::rename::FixReport,
         applied: bool,
     },
+    /// Taken names merged or sent to the Trash.
+    Resolved(tabularium_core::rename::ResolveReport),
     Error(String),
 }
 
