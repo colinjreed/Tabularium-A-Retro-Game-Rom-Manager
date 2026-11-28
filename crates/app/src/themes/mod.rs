@@ -10,6 +10,7 @@ use egui::{
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock};
 
+mod consoles;
 mod extras;
 pub use extras::*;
 
@@ -83,8 +84,18 @@ impl Font {
 #[derive(Clone, Copy, PartialEq)]
 enum Fx {
     None,
-    Dither,
-    Scanlines,
+    /// Game Boy: grey case, the green screen in its bezel.
+    Dmg,
+    /// Arcade cabinet: marquee, T-molding, a tube behind black glass.
+    Cabinet,
+    /// Commodore 64: breadbin case and keys, the blue screen on a TV.
+    Breadbin,
+    /// Virtual Boy: red and black, the view through the visor.
+    Visor,
+    /// Famicom: cream case, maroon trim and the gold label.
+    FamicomCase,
+    /// GameCube: indigo plastic and the front ports.
+    Cube,
     Circuit,
     Cyberdeck,
     /// Scuffed console plastic: black ribbed sidebar with grey trim.
@@ -121,7 +132,22 @@ pub struct Theme {
     fx: Fx,
     /// Red/cyan split behind headings.
     glow: Option<(Color32, Color32)>,
+    /// Colours for a sidebar that's a different part of the hardware from the page.
+    side: Option<Side>,
     pub ready: &'static str,
+}
+
+/// Sidebar colours, when the sidebar isn't the same colour as the page.
+#[derive(Clone, Copy)]
+pub(crate) struct Side {
+    bg: Color32,
+    /// Menu text.
+    ink: Color32,
+    /// The app's name at the top.
+    head: Color32,
+    /// The selected menu item and its text.
+    sel: Color32,
+    sel_ink: Color32,
 }
 
 const fn c(hex: u32) -> Color32 {
@@ -165,6 +191,7 @@ fn theme(id: ThemeId) -> Theme {
         stroke: 1.0,
         fx: Fx::None,
         glow: None,
+        side: None,
         ready: "Ready",
     };
     match id {
@@ -176,8 +203,8 @@ fn theme(id: ThemeId) -> Theme {
             p: Palette {
                 bg: c(0x9bbc0f),
                 panel: c(0x8bac0f),
-                bar: c(0x306230),
-                bar_fg: c(0x9bbc0f),
+                bar: c(0xb4b2aa),
+                bar_fg: c(0x2a2a33),
                 fg: c(0x0f380f),
                 dim: c(0x306230),
                 border: c(0x0f380f),
@@ -185,14 +212,21 @@ fn theme(id: ThemeId) -> Theme {
                 accent2: c(0x306230),
                 sel: c(0x306230),
                 sel_fg: c(0x9bbc0f),
-                stripe: c(0x8bac0f),
+                stripe: ca(0x0f380f, 22),
                 input: c(0x8bac0f),
             },
             head: Font::Pixel,
             body: Font::Terminal,
             radius: 0,
             stroke: 2.0,
-            fx: Fx::Dither,
+            fx: Fx::Dmg,
+            side: Some(Side {
+                bg: consoles::DMG_CASE,
+                ink: c(0x2a2a33),
+                head: consoles::DMG_INK,
+                sel: c(0x5f6069),
+                sel_ink: c(0xeeeef2),
+            }),
             ..base
         },
         ThemeId::Nes => Theme {
@@ -226,8 +260,8 @@ fn theme(id: ThemeId) -> Theme {
             p: Palette {
                 bg: c(0x352879),
                 panel: c(0x3a2d82),
-                bar: c(0x6c5eb5),
-                bar_fg: c(0x352879),
+                bar: c(0x8f856f),
+                bar_fg: c(0x2a221c),
                 fg: c(0xa99df0),
                 dim: c(0x7d70c8),
                 border: c(0x6c5eb5),
@@ -242,6 +276,14 @@ fn theme(id: ThemeId) -> Theme {
             body: Font::Terminal,
             radius: 0,
             stroke: 2.0,
+            fx: Fx::Breadbin,
+            side: Some(Side {
+                bg: consoles::BREAD,
+                ink: consoles::C64_INK,
+                head: consoles::C64_INK,
+                sel: consoles::KEY,
+                sel_ink: c(0xefe5cf),
+            }),
             ready: "READY.",
             ..base
         },
@@ -260,15 +302,22 @@ fn theme(id: ThemeId) -> Theme {
                 accent2: c(0x29e7ff),
                 sel: c(0xff2e88),
                 sel_fg: c(0x07060d),
-                stripe: c(0x0d0b18),
+                stripe: ca(0xffffff, 6),
                 input: c(0x050409),
             },
             head: Font::Pixel,
             body: Font::Terminal,
             radius: 0,
             stroke: 2.0,
-            fx: Fx::Scanlines,
+            fx: Fx::Cabinet,
             glow: Some((ca(0xff2e88, 150), ca(0x29e7ff, 110))),
+            side: Some(Side {
+                bg: consoles::LAMINATE,
+                ink: c(0xe9e6ff),
+                head: c(0xffffff),
+                sel: c(0xff2e88),
+                sel_ink: c(0x07060d),
+            }),
             ready: "INSERT COIN · Ready",
             ..base
         },
@@ -278,8 +327,8 @@ fn theme(id: ThemeId) -> Theme {
             p: Palette {
                 bg: c(0x000000),
                 panel: c(0x0b0000),
-                bar: c(0x3a0000),
-                bar_fg: c(0xff1a1a),
+                bar: consoles::VB_RED,
+                bar_fg: c(0x140000),
                 fg: c(0xff1a1a),
                 dim: c(0xa30000),
                 border: c(0x5c0000),
@@ -287,13 +336,23 @@ fn theme(id: ThemeId) -> Theme {
                 accent2: c(0xa30000),
                 sel: c(0xff1a1a),
                 sel_fg: c(0x000000),
-                stripe: c(0x110000),
+                stripe: ca(0xff0000, 12),
                 input: c(0x0b0000),
             },
             head: Font::Pixel,
             body: Font::Terminal,
             radius: 0,
             stroke: 2.0,
+            fx: Fx::Visor,
+            // Headings ghost slightly, like the 3D image's two eyes.
+            glow: Some((ca(0x8a0000, 170), ca(0x4a0000, 150))),
+            side: Some(Side {
+                bg: consoles::VB_BODY,
+                ink: c(0xff1a1a),
+                head: c(0x1a0000),
+                sel: c(0xff1a1a),
+                sel_ink: c(0x000000),
+            }),
             ..base
         },
         ThemeId::Famicom => Theme {
@@ -312,13 +371,21 @@ fn theme(id: ThemeId) -> Theme {
                 accent2: c(0xa5782a),
                 sel: c(0x8c1d24),
                 sel_fg: c(0xf6f0e2),
-                stripe: c(0xe6dcc5),
+                stripe: ca(0x5a3a20, 16),
                 input: c(0xfffbf2),
             },
             head: Font::Pixel,
             body: Font::Default,
             radius: 4,
             stroke: 1.0,
+            fx: Fx::FamicomCase,
+            side: Some(Side {
+                bg: consoles::FC_MAROON,
+                ink: c(0xf3e9d4),
+                head: consoles::FC_INK,
+                sel: consoles::FC_GOLD,
+                sel_ink: c(0x3a0a0e),
+            }),
             ..base
         },
         ThemeId::AtomicPurple => Theme {
@@ -350,10 +417,10 @@ fn theme(id: ThemeId) -> Theme {
             name: "GameCube",
             blurb: "Indigo, with the controller's button colours.",
             p: Palette {
-                bg: c(0x1c1a3d),
+                bg: c(0x221f4d),
                 panel: c(0x26235a),
-                bar: c(0x4d48a8),
-                bar_fg: c(0xffffff),
+                bar: c(0x24232c),
+                bar_fg: c(0xd8d6ee),
                 fg: c(0xeceafc),
                 dim: c(0xa9a5e0),
                 border: c(0x3b378a),
@@ -361,13 +428,21 @@ fn theme(id: ThemeId) -> Theme {
                 accent2: c(0xf6c933),
                 sel: c(0x6b66d9),
                 sel_fg: c(0xffffff),
-                stripe: c(0x211f4a),
+                stripe: Color32::from_black_alpha(40),
                 input: c(0x15132f),
             },
             head: Font::Rubik,
             body: Font::Rubik,
             radius: 10,
             stroke: 1.0,
+            fx: Fx::Cube,
+            side: Some(Side {
+                bg: consoles::GC_SIDE,
+                ink: c(0xeceafc),
+                head: c(0xffffff),
+                sel: c(0x6b66d9),
+                sel_ink: c(0xffffff),
+            }),
             ..base
         },
         ThemeId::Cyberpunk => Theme {
@@ -557,7 +632,7 @@ pub fn apply(ctx: &Context, id: ThemeId, base: &(egui::Style, egui::Style)) {
     v.text_edit_bg_color = Some(p.input);
     v.code_bg_color = p.panel;
     v.panel_fill = p.bg;
-    if t.fx == Fx::Worn {
+    if t.fx == Fx::Worn || consoles::is_console(t.fx) {
         // The worn plastic is painted under each top-level panel; panels
         // inside pages let it show through.
         v.panel_fill = Color32::TRANSPARENT;
@@ -631,8 +706,12 @@ pub fn apply(ctx: &Context, id: ThemeId, base: &(egui::Style, egui::Style)) {
 pub struct Textures {
     circuit: Option<TextureHandle>,
     cyberdeck: Option<TextureHandle>,
-    dither_gb: Option<TextureHandle>,
-    dither_gb_dark: Option<TextureHandle>,
+    /// The Game Boy screen's dot matrix.
+    dots: Option<TextureHandle>,
+    /// A TV's raster lines.
+    raster: Option<TextureHandle>,
+    /// Brushed metal.
+    brushed: Option<TextureHandle>,
     scanlines: Option<TextureHandle>,
     lcd: Option<TextureHandle>,
     frost: Option<TextureHandle>,
@@ -687,18 +766,28 @@ impl Textures {
                 "cyberdeck",
                 include_bytes!("../../../../assets/themes/cyberdeck.png"),
             ));
-            self.dither_gb = Some(pattern(ctx, "dither-light", 2, 2, |x, y| {
-                if (x + y) % 2 == 0 {
-                    c(0x8bac0f)
+            self.dots = Some(pattern(ctx, "dots", 3, 3, |x, y| {
+                if x == 2 || y == 2 {
+                    ca(0x0f380f, 26)
                 } else {
-                    c(0x306230)
+                    Color32::TRANSPARENT
                 }
             }));
-            self.dither_gb_dark = Some(pattern(ctx, "dither-dark", 2, 2, |x, y| {
-                if (x + y) % 2 == 0 {
-                    c(0x306230)
+            self.raster = Some(pattern(ctx, "raster", 1, 2, |_, y| {
+                if y == 1 {
+                    Color32::from_black_alpha(34)
                 } else {
-                    c(0x0f380f)
+                    Color32::TRANSPARENT
+                }
+            }));
+            self.brushed = Some(pattern(ctx, "brushed", 256, 32, |x, y| {
+                let row = (hash3(0, y as u32, 11) % 21) as i32;
+                let jitter = (hash3(x as u32 / 24, y as u32, 12) % 7) as i32;
+                let v = row + jitter - 13;
+                if v > 0 {
+                    Color32::from_white_alpha((v * 2) as u8)
+                } else {
+                    Color32::from_black_alpha((-v * 2) as u8)
                 }
             }));
             // Fine grain like matte, slightly frosted plastic.
@@ -961,6 +1050,14 @@ pub fn panel_frame(area: Area, style: &egui::Style) -> egui::Frame {
         // Keep the menu clear of the grey trim.
         // And the page clear of the grey bezel.
         Fx::Worn if area == Area::Main => base.inner_margin((BEZEL + 8.0) as i8),
+        fx if area == Area::Main && consoles::main_inset(fx) > 0.0 => {
+            base.inner_margin((consoles::main_inset(fx) + 8.0) as i8)
+        }
+        fx if area == Area::Side && consoles::side_trim(fx) > 0.0 => {
+            let mut m = base.inner_margin;
+            m.right = (consoles::side_trim(fx) + 6.0) as i8;
+            base.inner_margin(m)
+        }
         Fx::Worn if area == Area::Side => {
             let mut m = base.inner_margin;
             m.right = (TRIM + 6.0) as i8;
@@ -981,32 +1078,15 @@ pub fn paint_panel(ui: &mut Ui, area: Area, tex: &mut Textures) {
         ui.visuals_mut().override_text_color = Some(t.p.bar_fg);
         ui.visuals_mut().weak_text_color = Some(t.p.bar_fg);
     }
+    if let (Area::Side, Some(s)) = (area, t.side) {
+        ui.visuals_mut().override_text_color = Some(s.ink);
+        ui.visuals_mut().weak_text_color = Some(mix(s.ink, s.bg, 0.3));
+    }
     let rect = ui.max_rect();
     let painter = ui.painter();
     let p = t.p;
     match (t.fx, area) {
-        (Fx::Dither, Area::Bar) => {
-            painter.rect_filled(rect, 0, p.bar);
-            let tx = tex.get(ui.ctx());
-            let band = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 6.0), rect.max);
-            tile(
-                painter,
-                tx.dither_gb_dark.as_ref().unwrap(),
-                band,
-                Color32::WHITE,
-            );
-        }
-        (Fx::Dither, Area::Side) => {
-            let tx = tex.get(ui.ctx());
-            let band = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 10.0), rect.max);
-            tile(
-                painter,
-                tx.dither_gb.as_ref().unwrap(),
-                band,
-                Color32::WHITE,
-            );
-        }
-        (Fx::Dither, Area::Main) => {}
+        (fx, _) if consoles::is_console(fx) => consoles::paint(ui, area, tex, &t),
         (Fx::Worn, _) => paint_worn(ui, area, tex),
         (_, Area::Bar) => {
             vgrad(
@@ -1104,7 +1184,12 @@ const CAP: f32 = 54.0;
 /// Text colour for the sidebar's heading, when the theme puts it on a light
 /// part of the case.
 pub fn side_heading_ink() -> Option<Color32> {
-    (theme(current()).fx == Fx::Worn).then_some(c(0x1c1c1f))
+    let t = theme(current());
+    if t.fx == Fx::Worn {
+        Some(c(0x1c1c1f))
+    } else {
+        t.side.map(|s| s.head)
+    }
 }
 
 /// Light grey case plastic, worn and lit from above.
@@ -1254,7 +1339,7 @@ fn hud_frame(painter: &Painter, r: Rect, col: Color32, ticks: bool) {
 /// The screen effects a theme comes with: (CRT scanlines, LCD screen).
 pub fn default_effects(id: ThemeId) -> (bool, bool) {
     match theme(id).fx {
-        Fx::Scanlines => (true, false),
+        Fx::Cabinet => (true, false),
         Fx::Cyberdeck => (false, true),
         _ => (false, false),
     }
