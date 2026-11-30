@@ -3,6 +3,7 @@
 
 mod app;
 mod autoscroll;
+mod awake;
 mod jobs;
 mod pages;
 mod settings;
