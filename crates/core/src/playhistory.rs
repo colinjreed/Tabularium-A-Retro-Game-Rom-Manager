@@ -23,6 +23,8 @@ pub struct PlayReport {
     pub updated: usize,
     pub sources: Vec<String>,
     pub notes: Vec<String>,
+    /// Library games the card says were played.
+    pub played: Vec<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -190,6 +192,9 @@ pub fn read_card(
         let stem = stem.trim_start_matches('.').to_lowercase();
         if let Some(list) = index.get(&(sys.to_string(), stem)) {
             for r in list {
+                if (e.count > 0 || e.last.is_some()) && !report.played.contains(&r.id) {
+                    report.played.push(r.id);
+                }
                 if lib.record_play(r.id, e.count, e.last)? {
                     report.updated += 1;
                 }

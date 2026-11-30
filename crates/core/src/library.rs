@@ -166,7 +166,7 @@ pub struct SystemStats {
 
 pub struct Library {
     pub root: PathBuf,
-    db: Connection,
+    pub(crate) db: Connection,
 }
 
 fn now() -> f64 {
@@ -290,6 +290,20 @@ impl Library {
                 rom_id INTEGER NOT NULL REFERENCES roms(id) ON DELETE CASCADE,
                 tag TEXT NOT NULL,
                 PRIMARY KEY (rom_id, tag)
+            );
+            CREATE TABLE IF NOT EXISTS rom_compat (
+                rom_id INTEGER NOT NULL REFERENCES roms(id) ON DELETE CASCADE,
+                chip TEXT NOT NULL,
+                rating TEXT NOT NULL,
+                source TEXT NOT NULL,
+                PRIMARY KEY (rom_id, chip)
+            );
+            CREATE TABLE IF NOT EXISTS compat_lists (
+                name TEXT PRIMARY KEY,
+                url TEXT,
+                chip TEXT,
+                data TEXT NOT NULL,
+                updated REAL NOT NULL
             );",
         )?;
         for d in SUBDIRS {

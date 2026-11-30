@@ -8,7 +8,7 @@ use crate::filters::{self, FilterSpec};
 use crate::library::{Library, Rom};
 use crate::profiles::{self, GamelistEntry, Profile};
 use crate::progress::Reporter;
-use crate::{bios, naming, systems, Error, Result};
+use crate::{bios, compat, naming, systems, Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -40,6 +40,13 @@ pub struct Collection {
     pub random_count: Option<usize>,
     /// Seed for the random pick, so the choice stays put until reshuffled.
     pub random_seed: u64,
+    /// The device the card is for (see `compat::DEVICES`); it sets which
+    /// games can run. The folder layout is `profile`, one of its firmwares.
+    #[serde(default)]
+    pub device: Option<String>,
+    /// Which games to leave out for the device.
+    #[serde(default)]
+    pub card_rule: compat::CardRule,
 }
 
 impl Default for Collection {
@@ -59,6 +66,8 @@ impl Default for Collection {
             use_rules: true,
             random_count: None,
             random_seed: 1,
+            device: None,
+            card_rule: compat::CardRule::default(),
         }
     }
 }
@@ -106,6 +115,21 @@ impl Collection {
     pub fn profile(&self) -> &'static Profile {
         profiles::get(&self.profile).unwrap_or(&profiles::PROFILES[0])
     }
+
+    pub fn device(&self) -> Option<&'static compat::Device> {
+        self.device.as_deref().and_then(compat::device)
+    }
+
+    /// Build the card for another device: its compatibility, and its folder
+    /// layout if the current one isn't one of its firmwares.
+    pub fn set_device(&mut self, id: Option<&str>) {
+        self.device = id.map(str::to_string);
+        if let Some(d) = self.device() {
+            if !d.firmwares.contains(&self.profile.as_str()) {
+                self.profile = d.firmwares[0].to_string();
+            }
+        }
+    }
 }
 
 pub fn list(lib: &Library) -> Vec<String> {
@@ -132,6 +156,21 @@ pub struct Selection {
     pub roms: Vec<Rom>,
     pub rejected: Vec<filters::Rejected>,
     pub over_budget: Vec<Rom>,
+    /// What the device makes of the games on the card.
+    pub compat: CompatSummary,
+}
+
+/// Compatibility of a card's games with its device.
+#[derive(Debug, Clone, Default)]
+pub struct CompatSummary {
+    /// Left off because they won't run (or aren't known to).
+    pub left_out: usize,
+    /// On the card but not rated for the device yet, by system.
+    pub untested: BTreeMap<String, usize>,
+    /// On the card and rated Some slowdown.
+    pub slowdown: usize,
+    /// Picked by hand although they won't run on the device.
+    pub picked_broken: Vec<Rom>,
 }
 
 impl Selection {
@@ -195,6 +234,39 @@ pub fn resolve(lib: &Library, col: &Collection) -> Result<Selection> {
     } else {
         (vec![], vec![])
     };
+    // Leave out what the device can't run (hand-picked games stay, flagged).
+    let mut compat_sum = CompatSummary::default();
+    let device = col.device();
+    let ratings = match device {
+        Some(d) => compat::ratings_for(lib, d.chip)?,
+        None => Default::default(),
+    };
+    if let Some(d) = device {
+        let rule = col.card_rule;
+        let (keep, drop): (Vec<Rom>, Vec<Rom>) = kept.into_iter().partition(|r| {
+            rule.reject(compat::verdict(d.chip, r, ratings.get(&r.id)))
+                .is_none()
+        });
+        compat_sum.left_out = drop.len();
+        rejected.extend(drop.into_iter().map(|rom| {
+            let why = rule
+                .reject(compat::verdict(d.chip, &rom, ratings.get(&rom.id)))
+                .unwrap_or_default();
+            filters::Rejected {
+                rom,
+                reason: format!("won't run on {}: {why}", d.label()),
+            }
+        }));
+        kept = keep;
+        for r in &picked {
+            if compat::CardRule::LeaveOutBroken
+                .reject(compat::verdict(d.chip, r, ratings.get(&r.id)))
+                .is_some()
+            {
+                compat_sum.picked_broken.push(r.clone());
+            }
+        }
+    }
     if let (true, Some(n)) = (col.use_rules, col.random_count) {
         let mut groups = units(kept);
         shuffle(&mut groups, col.random_seed);
@@ -254,10 +326,22 @@ pub fn resolve(lib: &Library, col: &Collection) -> Result<Selection> {
         }
     }
     kept.sort_by(|a, b| (&a.system, &a.title, a.disc).cmp(&(&b.system, &b.title, b.disc)));
+    if let Some(d) = device {
+        for r in &kept {
+            match compat::verdict(d.chip, r, ratings.get(&r.id)) {
+                compat::Verdict::Untested => {
+                    *compat_sum.untested.entry(r.system.clone()).or_default() += 1
+                }
+                compat::Verdict::Rated(compat::Rating::Slowdown) => compat_sum.slowdown += 1,
+                _ => {}
+            }
+        }
+    }
     Ok(Selection {
         roms: kept,
         rejected,
         over_budget: over,
+        compat: compat_sum,
     })
 }
 
@@ -298,6 +382,9 @@ pub struct ExportReport {
     pub bytes_copied: u64,
     pub bios: bios::InstallReport,
     pub history: Option<crate::playhistory::PlayReport>,
+    /// Games played on this card that aren't rated for its device yet,
+    /// in systems it runs only in part: probably Playable.
+    pub suggest_playable: Vec<Rom>,
     pub warnings: Vec<String>,
     pub planned: Vec<String>,
     pub cancelled: bool,
@@ -462,6 +549,9 @@ pub fn export(
         report: ExportReport::default(),
     };
     w.report.roms = sel.roms.len();
+    if let (Some(d), Some(h)) = (col.device(), &history) {
+        w.report.suggest_playable = compat::suggestions_from_play(lib, d.chip, &h.played)?;
+    }
     w.report.history = history;
     let mut gamelists: BTreeMap<String, Vec<GamelistEntry>> = BTreeMap::new();
     let mut warnings: BTreeSet<String> = BTreeSet::new();

@@ -6,7 +6,7 @@ use crate::settings::Settings;
 use crate::themes::{self, Icon};
 use crate::widgets;
 use egui::{Color32, RichText, Ui};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use tabularium_core::human_size;
 use tabularium_core::library::{Library, Rom, SystemStats};
@@ -65,6 +65,10 @@ pub struct LibData {
     pub genres: Vec<(String, u64)>,
     /// SD card (collection) names, for "Add to card".
     pub cards: Vec<String>,
+    /// Compatibility ratings, by game then chip.
+    pub ratings: HashMap<i64, HashMap<String, tabularium_core::compat::Rated>>,
+    /// Community compatibility lists added to the library.
+    pub compat_lists: Vec<tabularium_core::compat::List>,
     /// Bumped on every reload so cached views refresh.
     pub version: u64,
 }
@@ -186,6 +190,8 @@ impl RomApp {
                 scummvm_missing: tabularium_core::metadata::scummvm_missing_ids(lib)?.len(),
                 genres: lib.all_genres()?,
                 cards: tabularium_core::collection::list(lib),
+                ratings: tabularium_core::compat::all_ratings(lib)?,
+                compat_lists: tabularium_core::compat::lists(lib)?,
                 version: 0,
             })
         })();
@@ -310,6 +316,25 @@ impl RomApp {
                 } else {
                     self.clean.rename = Some(report);
                 }
+            }
+            Some(JobOutput::Compat { added, report }) => {
+                self.reload();
+                let mut msg = match &added {
+                    Some((name, n)) => format!("Added '{name}' with {n} rating(s). "),
+                    None => String::new(),
+                };
+                msg += &format!(
+                    "{} game(s) in your library are rated from {} list(s).",
+                    report.games, report.lists
+                );
+                if added.is_some() {
+                    self.clean.list_name.clear();
+                    self.clean.list_link.clear();
+                }
+                if let Some(e) = report.errors.first() {
+                    msg += &format!(" {} problem(s): {e}", report.errors.len());
+                }
+                self.notify(msg);
             }
             Some(JobOutput::Resolved(r)) => {
                 self.reload();

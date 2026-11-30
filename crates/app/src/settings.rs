@@ -27,6 +27,9 @@ pub struct Settings {
     pub animations: bool,
     /// The theme's start-up screen.
     pub boot_screen: bool,
+    /// The handhelds this person has (device ids), listed first wherever a
+    /// device is chosen.
+    pub my_devices: Vec<String>,
 }
 
 impl Default for Settings {
@@ -44,6 +47,7 @@ impl Default for Settings {
             lcd_effect: false,
             animations: true,
             boot_screen: true,
+            my_devices: vec![],
         }
     }
 }

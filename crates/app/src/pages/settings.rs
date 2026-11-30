@@ -87,6 +87,48 @@ impl RomApp {
         });
         ui.add_space(10.0);
         card(ui, |ui| {
+            section(ui, "My handhelds");
+            ui.label(
+                RichText::new(
+                    "The devices you build SD cards for. They're listed first whenever you choose \
+                     a device, and their names show next to compatibility ratings.",
+                )
+                .weak(),
+            );
+            let mut remove = None;
+            for (i, id) in self.settings.my_devices.iter().enumerate() {
+                if let Some(d) = tabularium_core::compat::device(id) {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("×").on_hover_text("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                        ui.label(RichText::new(d.label()).strong());
+                        ui.label(RichText::new(d.chip().name).weak());
+                    });
+                }
+            }
+            if let Some(i) = remove {
+                self.settings.my_devices.remove(i);
+            }
+            let mut add = None;
+            ui.horizontal(|ui| {
+                ui.label("Add:");
+                crate::widgets::device_picker(
+                    ui,
+                    "add-my-device",
+                    &mut add,
+                    &[],
+                    "Choose a device…",
+                );
+            });
+            if let Some(id) = add {
+                if !self.settings.my_devices.contains(&id) {
+                    self.settings.my_devices.push(id);
+                }
+            }
+        });
+        ui.add_space(10.0);
+        card(ui, |ui| {
             section(ui, "System names");
             use tabularium_core::systems::{set_name_region, NameRegion};
             for (r, label) in [

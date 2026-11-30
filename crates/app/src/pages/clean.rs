@@ -1,6 +1,6 @@
 use crate::app::RomApp;
 use crate::jobs::{Job, JobOutput};
-use crate::widgets::{card, filter_editor, page_title, section, systems_picker};
+use crate::widgets::{self, card, filter_editor, page_title, section, systems_picker};
 use egui::{RichText, Ui};
 use std::collections::BTreeMap;
 use tabularium_core::filters::{self, FilterSpec, Rejected};
@@ -8,11 +8,21 @@ use tabularium_core::library::Library;
 use tabularium_core::rename::{Conflict, Resolution};
 use tabularium_core::{human_size, systems};
 
+/// Where a compatibility list comes from.
+pub enum ListSource {
+    Link(String),
+    File(std::path::PathBuf),
+}
+
 #[derive(Default)]
 pub struct CleanPage {
     pub rename: Option<tabularium_core::rename::FixReport>,
     /// ROMs whose new name was taken, from the last rename.
     pub conflicts: Vec<tabularium_core::rename::Conflict>,
+    /// The "add a compatibility list" form.
+    pub list_name: String,
+    pub list_link: String,
+    pub list_device: Option<String>,
     pub spec: FilterSpec,
     pub systems: Vec<String>,
     pub results: Option<Vec<Rejected>>,
@@ -92,6 +102,8 @@ impl RomApp {
                         self.start_rename(ui.ctx(), false);
                     }
                 });
+                ui.add_space(10.0);
+                card(ui, |ui| self.compat_card(ui));
                 ui.add_space(10.0);
                 card(ui, |ui| {
                     section(ui, "Systems");
@@ -280,6 +292,202 @@ impl RomApp {
                 Err(e) => JobOutput::Error(e.to_string()),
             },
         ));
+    }
+
+    /// Community compatibility lists: add, refresh, remove.
+    fn compat_card(&mut self, ui: &mut Ui) {
+        section(ui, "Device compatibility");
+        ui.label(
+            "Ratings say which games run on which handhelds (Playable, Some slowdown, Not \
+             compatible), so SD cards only get games that work. They come from community lists \
+             (spreadsheets of games and how they run), from your own ratings in the Library, \
+             and from games you've played on a card.",
+        );
+        let rated = self.data.ratings.len();
+        let lists = self.data.compat_lists.clone();
+        ui.label(RichText::new(format!("{rated} game(s) rated · {} list(s)", lists.len())).weak());
+        let linked = lists.iter().any(|l| l.url.is_some());
+        if ui
+            .add_enabled(
+                !self.busy() && !lists.is_empty(),
+                egui::Button::new(RichText::new("Find compatibility ratings").strong()),
+            )
+            .on_hover_text(if linked {
+                "Download the lists added from links again, and rate your games from every list"
+            } else {
+                "Rate your games from every list"
+            })
+            .on_disabled_hover_text("Add a list first")
+            .clicked()
+        {
+            self.start_compat(ui.ctx(), None);
+        }
+        let mine = self.settings.my_devices.clone();
+        if !lists.is_empty() {
+            ui.add_space(4.0);
+            let mut remove = None;
+            for l in &lists {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(l.name.clone());
+                    }
+                    ui.label(RichText::new(&l.name).strong());
+                    ui.label(format!("· {} rating(s)", l.rows));
+                    let for_what = match &l.chip {
+                        Some(c) => widgets::chip_label(c, &mine),
+                        None => "the devices it names".into(),
+                    };
+                    let from = if l.url.is_some() { "a link" } else { "a file" };
+                    ui.label(RichText::new(format!("· for {for_what}, from {from}")).weak());
+                });
+            }
+            if let Some(name) = remove {
+                if let Some(lib) = &self.lib {
+                    if let Err(e) = tabularium_core::compat::remove_list(lib, &name) {
+                        self.notify_err(e.to_string());
+                    }
+                }
+                self.reload();
+            }
+        }
+        egui::CollapsingHeader::new("Add a list")
+            .default_open(lists.is_empty())
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.clean.list_name)
+                            .hint_text("e.g. N64 on RG35XX")
+                            .desired_width(220.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label("For");
+                    widgets::device_picker(
+                        ui,
+                        "list-device",
+                        &mut self.clean.list_device,
+                        &mine,
+                        "The devices named in the list",
+                    );
+                });
+                ui.label(
+                    RichText::new(
+                        "Choose the device if the list is about one device and has no device or \
+                         chip column.",
+                    )
+                    .weak()
+                    .small(),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Link");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.clean.list_link)
+                            .hint_text("a .csv link, or a Google Sheet shared with anyone")
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    let named = !self.clean.list_name.trim().is_empty();
+                    let has_link = !self.clean.list_link.trim().is_empty();
+                    if ui
+                        .add_enabled(
+                            named && has_link && !self.busy(),
+                            egui::Button::new("Add from link"),
+                        )
+                        .clicked()
+                    {
+                        let src = ListSource::Link(self.clean.list_link.trim().to_string());
+                        self.start_compat(ui.ctx(), Some(src));
+                    }
+                    if ui
+                        .add_enabled(named && !self.busy(), egui::Button::new("Add from a file…"))
+                        .clicked()
+                    {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .add_filter("Spreadsheet (CSV)", &["csv", "tsv", "txt"])
+                            .pick_file()
+                        {
+                            self.start_compat(ui.ctx(), Some(ListSource::File(p)));
+                        }
+                    }
+                });
+                egui::CollapsingHeader::new("What a list looks like")
+                    .id_salt("list-format")
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(
+                                "A spreadsheet saved as CSV, with a heading row. It needs a column \
+                                 for the game (Title, Game or Name) and one for how it runs \
+                                 (Rating, Status, Compatibility or Performance). It can also have \
+                                 System, CRC, and Device or Chip columns. Ratings can be words \
+                                 (Playable, Some slowdown, Not compatible, Perfect, Yes, No…), \
+                                 numbers from 1 to 5, stars, or ✅ ⚠️ ❌.",
+                            )
+                            .weak(),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Game,System,Device,Rating\nSuper Mario 64,N64,RG35XX Plus,Playable",
+                            )
+                            .monospace()
+                            .small(),
+                        );
+                    });
+            });
+    }
+
+    fn start_compat(&mut self, ctx: &egui::Context, add: Option<ListSource>) {
+        let Some(root) = self.library_root() else {
+            return;
+        };
+        let name = self.clean.list_name.trim().to_string();
+        let chip = self
+            .clean
+            .list_device
+            .as_deref()
+            .and_then(tabularium_core::compat::device)
+            .map(|d| d.chip.to_string());
+        let title = if add.is_some() {
+            "Adding the list"
+        } else {
+            "Finding compatibility ratings"
+        };
+        self.job = Some(Job::spawn(title, ctx, move |rep| {
+            use tabularium_core::compat;
+            let run =
+                || -> tabularium_core::Result<(Option<(String, usize)>, compat::ApplyReport)> {
+                    let lib = Library::open(&root)?;
+                    let fetch = tabularium_core::http::default_fetcher();
+                    let added = match &add {
+                        Some(src) => {
+                            rep.progress(0, 1, "Reading the list…");
+                            let (text, url) = match src {
+                                ListSource::Link(u) => {
+                                    (compat::fetch_list(&fetch, u)?, Some(u.as_str()))
+                                }
+                                ListSource::File(p) => (
+                                    String::from_utf8_lossy(&std::fs::read(p)?).to_string(),
+                                    None,
+                                ),
+                            };
+                            let n = compat::add_list(&lib, &name, url, chip.as_deref(), &text)?;
+                            Some((name.clone(), n))
+                        }
+                        None => None,
+                    };
+                    let report = if added.is_some() {
+                        compat::apply_lists(&lib)?
+                    } else {
+                        compat::refresh_lists(&lib, &fetch, rep)?
+                    };
+                    Ok((added, report))
+                };
+            match run() {
+                Ok((added, report)) => JobOutput::Compat { added, report },
+                Err(e) => JobOutput::Error(e.to_string()),
+            }
+        }));
     }
 
     /// ROMs that couldn't take their new name, with what to do about them.
