@@ -12,6 +12,7 @@ use std::sync::{Arc, RwLock};
 
 mod consoles;
 mod extras;
+mod pixel;
 pub use extras::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -27,10 +28,11 @@ pub enum ThemeId {
     AtomicPurple,
     GameCube,
     Cyberpunk,
+    PixelDusk,
 }
 
 impl ThemeId {
-    pub const ALL: [ThemeId; 10] = [
+    pub const ALL: [ThemeId; 11] = [
         ThemeId::Standard,
         ThemeId::GameBoy,
         ThemeId::Nes,
@@ -41,6 +43,7 @@ impl ThemeId {
         ThemeId::AtomicPurple,
         ThemeId::GameCube,
         ThemeId::Cyberpunk,
+        ThemeId::PixelDusk,
     ];
 }
 
@@ -98,6 +101,8 @@ enum Fx {
     Cube,
     Circuit,
     Cyberdeck,
+    /// Pixel Dusk: an 8-bit scene behind dark glass panels.
+    Pixel,
     /// Scuffed console plastic: black ribbed sidebar with grey trim.
     Worn,
 }
@@ -445,6 +450,32 @@ fn theme(id: ThemeId) -> Theme {
             }),
             ..base
         },
+        ThemeId::PixelDusk => Theme {
+            name: "Pixel Dusk",
+            blurb: "8-bit dusk: a striped sun sinking into the sea between teal mountains.",
+            p: Palette {
+                bg: ca(0x120826, 170),
+                panel: ca(0x140a2c, 190),
+                bar: ca(0x0c061a, 230),
+                bar_fg: c(0xffc978),
+                fg: c(0xfbeaff),
+                dim: c(0xc19be0),
+                border: c(0x8a4cc2),
+                accent: c(0xff5fa2),
+                accent2: c(0xffb347),
+                sel: c(0xff5fa2),
+                sel_fg: c(0x1a0b2e),
+                stripe: ca(0xffffff, 10),
+                input: ca(0x0a0518, 225),
+            },
+            head: Font::Pixel,
+            body: Font::Terminal,
+            radius: 0,
+            stroke: 2.0,
+            fx: Fx::Pixel,
+            glow: Some((ca(0xff3d7f, 160), ca(0x3fe0d0, 120))),
+            ..base
+        },
         ThemeId::Cyberpunk => Theme {
             name: "Cyberpunk",
             blurb: "A cyberdeck console: HUD frames and an LCD screen.",
@@ -576,7 +607,11 @@ pub fn ready_text() -> &'static str {
 
 /// A backing for cards, for themes whose page is see-through.
 pub fn card_fill() -> Option<Color32> {
-    (theme(current()).fx == Fx::Circuit).then_some(ca(0x22103f, 185))
+    match theme(current()).fx {
+        Fx::Circuit => Some(ca(0x22103f, 185)),
+        Fx::Pixel => Some(ca(0x1a0c36, 200)),
+        _ => None,
+    }
 }
 
 /// How much of what's under the panels shows through them (0 opaque, 1
@@ -637,7 +672,7 @@ pub fn apply(ctx: &Context, id: ThemeId, base: &(egui::Style, egui::Style)) {
     v.text_edit_bg_color = Some(p.input);
     v.code_bg_color = p.panel;
     v.panel_fill = p.bg;
-    if t.fx == Fx::Worn || consoles::is_console(t.fx) {
+    if t.fx == Fx::Worn || t.fx == Fx::Pixel || consoles::is_console(t.fx) {
         // The worn plastic is painted under each top-level panel; panels
         // inside pages let it show through.
         v.panel_fill = Color32::TRANSPARENT;
@@ -722,6 +757,8 @@ pub struct Textures {
     frost: Option<TextureHandle>,
     worn: Option<TextureHandle>,
     ribs: Option<TextureHandle>,
+    /// Pixel Dusk's scene, with its size in scene pixels.
+    scene: Option<(usize, usize, TextureHandle)>,
 }
 
 fn load_png(ctx: &Context, name: &str, bytes: &[u8]) -> TextureHandle {
@@ -1008,6 +1045,35 @@ pub fn paint_background(ctx: &Context, tex: &mut Textures) {
             let tx = tex.get(ctx);
             tile(&painter, tx.circuit.as_ref().unwrap(), rect, Color32::WHITE);
         }
+        Fx::Pixel => {
+            let w = (rect.width() / pixel::PX).ceil().max(16.0) as usize;
+            let h = (rect.height() / pixel::PX).ceil().max(16.0) as usize;
+            if tex
+                .scene
+                .as_ref()
+                .is_none_or(|(sw, sh, _)| (*sw, *sh) != (w, h))
+            {
+                let opts = TextureOptions {
+                    magnification: egui::TextureFilter::Nearest,
+                    minification: egui::TextureFilter::Nearest,
+                    wrap_mode: egui::TextureWrapMode::ClampToEdge,
+                    mipmap_mode: None,
+                };
+                let img = pixel::scene(w, h);
+                tex.scene = Some((w, h, ctx.load_texture("pixel-scene", img, opts)));
+            }
+            let (w, h, t) = tex.scene.as_ref().unwrap();
+            let r = Rect::from_min_size(
+                rect.min,
+                Vec2::new(*w as f32 * pixel::PX, *h as f32 * pixel::PX),
+            );
+            painter.image(
+                t.id(),
+                r,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
         Fx::Cyberdeck => {
             let tx = tex.get(ctx);
             vgrad(&painter, rect, c(0x140b28), c(0x05030a));
@@ -1053,6 +1119,8 @@ pub fn panel_frame(area: Area, style: &egui::Style) -> egui::Frame {
     match theme(current()).fx {
         Fx::Cyberdeck => base.inner_margin(cyber_margin(area)),
         // Keep the menu clear of the grey trim.
+        Fx::Pixel if area == Area::Main => base.inner_margin(16),
+        Fx::Pixel if area == Area::Side => base.inner_margin(egui::Margin::symmetric(12, 10)),
         // And the page clear of the grey bezel.
         Fx::Worn if area == Area::Main => base.inner_margin((BEZEL + 8.0) as i8),
         fx if area == Area::Main && consoles::main_inset(fx) > 0.0 => {
@@ -1093,6 +1161,39 @@ pub fn paint_panel(ui: &mut Ui, area: Area, tex: &mut Textures) {
     match (t.fx, area) {
         (fx, _) if consoles::is_console(fx) => consoles::paint(ui, area, tex, &t),
         (Fx::Worn, _) => paint_worn(ui, area, tex),
+        (Fx::Pixel, _) => {
+            // Dark glass over the scene, in an 8-bit frame.
+            let full = ui.clip_rect();
+            let (alpha, frame) = match area {
+                Area::Main => (150, Some(c(0xff5fa2))),
+                Area::Side => (185, Some(c(0x9d5cff))),
+                Area::Bar => (230, None),
+            };
+            painter.rect_filled(full, 0, ca(0x100822, alpha));
+            match frame {
+                Some(col) => {
+                    let r = full.shrink(4.0);
+                    pixel::frame(
+                        painter,
+                        r.translate(Vec2::splat(2.0)),
+                        Color32::from_black_alpha(150),
+                    );
+                    pixel::frame(painter, r, col);
+                }
+                None => {
+                    painter.hline(
+                        full.x_range(),
+                        full.top() + 1.0,
+                        Stroke::new(2.0, c(0xff5fa2)),
+                    );
+                    painter.hline(
+                        full.x_range(),
+                        full.top() + 3.0,
+                        Stroke::new(1.0, c(0xffb347)),
+                    );
+                }
+            }
+        }
         (_, Area::Bar) => {
             vgrad(
                 painter,

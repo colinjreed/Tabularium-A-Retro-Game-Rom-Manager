@@ -222,6 +222,8 @@ enum ButtonShape {
     Chamfer,
     /// A keyboard key: a darker skirt round a lighter top.
     Key,
+    /// 8-bit: notched corners and a hard shadow.
+    Pixel,
 }
 
 fn button_shape(id: ThemeId) -> ButtonShape {
@@ -233,6 +235,7 @@ fn button_shape(id: ThemeId) -> ButtonShape {
         ThemeId::VirtualBoy => ButtonShape::Inverse,
         ThemeId::ArcadeCrt => ButtonShape::Neon,
         ThemeId::Cyberpunk => ButtonShape::Chamfer,
+        ThemeId::PixelDusk => ButtonShape::Pixel,
     }
 }
 
@@ -317,6 +320,7 @@ fn paint_button(painter: &Painter, rect: Rect, t: &Theme, selected: bool, hovere
                 egui::StrokeKind::Inside,
             );
         }
+        ButtonShape::Pixel => super::pixel::button(painter, rect, fill),
         ButtonShape::Key => {
             painter.rect_filled(rect.translate(Vec2::new(0.0, 2.0)), 3, shadow);
             painter.rect_filled(rect, 3, mix(fill, Color32::BLACK, 0.3));
@@ -783,7 +787,11 @@ fn now(ctx: &Context) -> f64 {
 pub fn cursor_lit(ctx: &Context) -> Option<bool> {
     if !matches!(
         current(),
-        ThemeId::Commodore64 | ThemeId::ArcadeCrt | ThemeId::Cyberpunk | ThemeId::VirtualBoy
+        ThemeId::Commodore64
+            | ThemeId::ArcadeCrt
+            | ThemeId::Cyberpunk
+            | ThemeId::VirtualBoy
+            | ThemeId::PixelDusk
     ) {
         return None;
     }
@@ -1230,6 +1238,103 @@ impl Boot {
                     c(0xff2e88),
                 );
                 super::hud_frame(painter, rect.shrink(18.0), c(0x00f0ff), true);
+            }
+            ThemeId::PixelDusk => {
+                // A banded sky, and the striped sun rising over the sea.
+                let bands = [0x0f0920, 0x22104a, 0x4d1a70, 0x91287c, 0xe04a7c, 0xff8f62];
+                let hz = rect.top() + rect.height() * 0.62;
+                let bh = (hz - rect.top()) / bands.len() as f32;
+                for (i, b) in bands.iter().enumerate() {
+                    let y = rect.top() + i as f32 * bh;
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            Pos2::new(rect.left(), y),
+                            Pos2::new(rect.right(), y + bh + 1.0),
+                        ),
+                        0,
+                        c(*b),
+                    );
+                }
+                painter.rect_filled(
+                    Rect::from_min_max(Pos2::new(rect.left(), hz), rect.max),
+                    0,
+                    c(0x170b36),
+                );
+                let r = rect.height() * 0.2;
+                let rise = ease(el / 1.6);
+                let cy = hz + r * 0.9 - rise * r * 1.2;
+                let px = 6.0;
+                let mut y = (cy - r).max(rect.top());
+                let mut row = 0;
+                while y < hz {
+                    let dy = (y + px / 2.0 - cy).abs();
+                    if dy < r && !(y > cy - r * 0.35 && row % 3 == 0) {
+                        let half = ((r * r - dy * dy).sqrt() / px).round() * px;
+                        let t = ((y - (cy - r)) / (2.0 * r)).clamp(0.0, 1.0);
+                        let col = mix(c(0xffe76a), c(0xff4a68), t);
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                Pos2::new(ctr.x - half, y),
+                                Pos2::new(ctr.x + half, (y + px).min(hz)),
+                            ),
+                            0,
+                            col,
+                        );
+                    }
+                    y += px;
+                    row += 1;
+                }
+                // Its reflection on the water, and stars.
+                let mut y = hz + px * 2.0;
+                let mut k = 0u32;
+                while y < rect.bottom() {
+                    let t = (y - hz) / (rect.bottom() - hz);
+                    let span = r * rise * (0.6 + t * 0.8);
+                    for i in 0..5 {
+                        let h = super::hash3(i, k, 77);
+                        let x0 = ctr.x - span + (h % 1000) as f32 / 1000.0 * span * 1.6;
+                        let len = (px * 2.0 + (h >> 12) as f32 % (span * 0.5)).round();
+                        painter.rect_filled(
+                            Rect::from_min_size(Pos2::new(x0, y), Vec2::new(len, px * 0.66)),
+                            0,
+                            mix(c(0xffc94c), c(0xff4a68), t),
+                        );
+                    }
+                    y += px * 2.0;
+                    k += 1;
+                }
+                for i in 0..60u32 {
+                    let h = super::hash3(i, 3, 91);
+                    let x = rect.left() + (h % 10000) as f32 / 10000.0 * rect.width();
+                    let y =
+                        rect.top() + ((h >> 14) % 1000) as f32 / 1000.0 * (hz - rect.top()) * 0.45;
+                    let title_y = rect.top() + rect.height() * 0.2;
+                    if (y - title_y).abs() < 30.0 && (x - ctr.x).abs() < 170.0 {
+                        continue;
+                    }
+                    painter.rect_filled(
+                        Rect::from_min_size(Pos2::new(x, y), Vec2::splat(3.0)),
+                        0,
+                        c(0xfff3c8),
+                    );
+                }
+                painter.hline(rect.x_range(), hz, Stroke::new(2.0, c(0xff7fae)));
+                painter.text(
+                    Pos2::new(ctr.x, rect.top() + rect.height() * 0.2),
+                    Align2::CENTER_CENTER,
+                    "Tabularium",
+                    head(42.0),
+                    c(0xfbeaff),
+                );
+                if el > 1.2 && blink {
+                    painter.text(
+                        Pos2::new(ctr.x, hz + rect.height() * 0.18),
+                        Align2::CENTER_CENTER,
+                        "PRESS START",
+                        head(18.0),
+                        c(0xffc978),
+                    );
+                }
             }
             ThemeId::Standard => {}
         }
