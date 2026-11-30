@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.9
+
+### Improved
+- **The computer stays awake while Tabularium is working.** Imports, artwork
+  downloads, exports and other long tasks no longer stall halfway because
+  the computer went to sleep. The screen can still turn off, and once the
+  task finishes the computer sleeps as usual. Closing a laptop's lid or
+  choosing Sleep yourself still puts it to sleep.
+
 ## 0.2.8
 
 ### New

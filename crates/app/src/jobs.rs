@@ -88,6 +88,8 @@ impl Job {
     where
         F: FnOnce(&dyn Reporter) -> JobOutput + Send + 'static,
     {
+        let title = title.into();
+        let why = title.clone();
         let state = Arc::new(Mutex::new(JobState::default()));
         let cancel = Arc::new(AtomicBool::new(false));
         let rep = JobReporter {
@@ -96,13 +98,15 @@ impl Job {
             ctx: ctx.clone(),
         };
         std::thread::spawn(move || {
+            // Don't let the computer sleep partway through.
+            let _awake = crate::awake::KeepAwake::new(&why);
             let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&rep)))
                 .unwrap_or_else(|_| JobOutput::Error("The operation crashed unexpectedly.".into()));
             rep.state.lock().unwrap().output = Some(out);
             rep.ctx.request_repaint();
         });
         Job {
-            title: title.into(),
+            title,
             state,
             cancel,
         }
