@@ -3,6 +3,7 @@
 
 pub mod bios;
 pub mod collection;
+pub mod compat;
 pub mod dats;
 pub mod detect;
 pub mod filters;

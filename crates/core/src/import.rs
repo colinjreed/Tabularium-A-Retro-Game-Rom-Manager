@@ -37,6 +37,8 @@ pub struct ImportReport {
     pub duplicates_trashed: usize,
     /// Files macOS had to download from iCloud first.
     pub from_cloud: usize,
+    /// Games given compatibility ratings from the community lists.
+    pub compat_rated: usize,
     pub cancelled: bool,
 }
 
@@ -131,6 +133,14 @@ pub fn import(
     lib.commit()?;
     if let (Some(fetch), false) = (&opts.fetch, opts.dry_run) {
         crate::metadata::enrich(lib, fetch, rep)?;
+    }
+    // Rate the new games from the compatibility lists already added.
+    if !opts.dry_run && out.added_total() > 0 && !crate::compat::lists(lib)?.is_empty() {
+        rep.progress(total, total, "Checking compatibility lists…");
+        match crate::compat::apply_lists(lib) {
+            Ok(r) => out.compat_rated = r.games,
+            Err(e) => rep.log(format!("Couldn't apply compatibility lists: {e}")),
+        }
     }
     rep.progress(total, total, "Done");
     Ok(out)

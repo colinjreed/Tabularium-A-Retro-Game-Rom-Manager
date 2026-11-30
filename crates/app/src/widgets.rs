@@ -395,3 +395,128 @@ pub fn path_entry(ui: &mut Ui, id: &str, button: &str) -> Option<std::path::Path
     ui.data_mut(|d| d.insert_temp(key, text));
     out
 }
+
+// ------------------------------------------------------------------ devices
+
+use tabularium_core::compat::{self, Device, Rating};
+
+fn norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// Choose a handheld by name: the person's own first, then every known
+/// device by brand, with a search box. Returns true if the choice changed.
+pub fn device_picker(
+    ui: &mut Ui,
+    id: &str,
+    value: &mut Option<String>,
+    mine: &[String],
+    none_label: &str,
+) -> bool {
+    let current = value.as_deref().and_then(compat::device);
+    let text = current
+        .map(|d| d.label())
+        .unwrap_or_else(|| none_label.to_string());
+    let search_id = ui.make_persistent_id((id, "device-search"));
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(text)
+        .width(280.0)
+        .height(420.0)
+        .show_ui(ui, |ui| {
+            let mut q: String = ui.data_mut(|d| d.get_temp(search_id).unwrap_or_default());
+            ui.add(
+                egui::TextEdit::singleline(&mut q)
+                    .hint_text("Search, e.g. rg35xx or flip")
+                    .desired_width(250.0),
+            );
+            ui.data_mut(|d| d.insert_temp(search_id, q.clone()));
+            let qn = norm(&q);
+            let hit = |d: &Device| {
+                qn.is_empty() || norm(&d.label()).contains(&qn) || norm(d.chip().name).contains(&qn)
+            };
+            let cur = value.clone();
+            let mut pick: Option<Option<String>> = None;
+            let option = |ui: &mut Ui, d: &'static Device| -> bool {
+                let on = cur.as_deref() == Some(d.id);
+                ui.selectable_label(on, d.label())
+                    .on_hover_text(format!("{} · {}", d.chip().name, d.chip().summary))
+                    .clicked()
+                    && !on
+            };
+            if qn.is_empty() && ui.selectable_label(cur.is_none(), none_label).clicked() {
+                pick = Some(None);
+            }
+            let own: Vec<&'static Device> = mine
+                .iter()
+                .filter_map(|m| compat::device(m))
+                .filter(|d| hit(d))
+                .collect();
+            if !own.is_empty() {
+                ui.label(RichText::new("Your handhelds").weak().small());
+                for d in own {
+                    if option(ui, d) {
+                        pick = Some(Some(d.id.to_string()));
+                    }
+                }
+                ui.separator();
+            }
+            let mut brand = None;
+            for d in compat::DEVICES.iter().filter(|d| hit(d)) {
+                let b = if d.brand.is_empty() { "Other" } else { d.brand };
+                if brand != Some(b) {
+                    ui.label(RichText::new(b).weak().small());
+                    brand = Some(b);
+                }
+                if option(ui, d) {
+                    pick = Some(Some(d.id.to_string()));
+                }
+            }
+            if let Some(p) = pick {
+                changed = p != *value;
+                *value = p;
+            }
+        });
+    changed
+}
+
+/// A chip's name, with the person's own device(s) that use it.
+pub fn chip_label(chip: &str, mine: &[String]) -> String {
+    let name = compat::chip(chip).map(|c| c.name).unwrap_or(chip);
+    let own: Vec<&str> = mine
+        .iter()
+        .filter_map(|m| compat::device(m))
+        .filter(|d| d.chip == chip)
+        .map(|d| d.name)
+        .collect();
+    if own.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} ({})", own.join(", "))
+    }
+}
+
+pub fn rating_color(r: Rating) -> Color32 {
+    match r {
+        Rating::Playable => Color32::from_rgb(0x3f, 0xae, 0x5a),
+        Rating::Slowdown => Color32::from_rgb(0xe0, 0xa0, 0x20),
+        Rating::NotCompatible => Color32::from_rgb(0xd9, 0x44, 0x3a),
+    }
+}
+
+/// A small coloured label for a rating.
+pub fn rating_chip(ui: &mut Ui, r: Rating) -> egui::Response {
+    let col = rating_color(r);
+    egui::Frame::new()
+        .fill(col.gamma_multiply(0.22))
+        .stroke(egui::Stroke::new(1.0, col))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(r.label()).color(col).small())
+        })
+        .response
+}

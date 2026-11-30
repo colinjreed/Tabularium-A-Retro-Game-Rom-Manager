@@ -251,6 +251,12 @@ fn import_results(ui: &mut Ui, rep: &ImportReport, dry: bool) {
             ),
         );
     }
+    if rep.compat_rated > 0 {
+        ui.label(format!(
+            "{} game(s) in the library have device compatibility ratings from your lists.",
+            rep.compat_rated
+        ));
+    }
     if rep.cancelled {
         ui.colored_label(widgets::warn_color(ui), "Stopped before finishing.");
     }

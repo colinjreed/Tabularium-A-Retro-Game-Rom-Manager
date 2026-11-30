@@ -5,6 +5,7 @@ use egui::{RichText, Ui};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tabularium_core::collection::{self, Collection, ExportOptions, ExportReport, Selection};
+use tabularium_core::compat::{self, CardRule};
 use tabularium_core::library::Library;
 use tabularium_core::naming::DEFAULT_JUNK;
 use tabularium_core::scrapers::{art_kind_label, ART_KINDS};
@@ -211,6 +212,7 @@ impl RomApp {
 
     fn card_editor(&mut self, ui: &mut Ui) -> bool {
         let stats = self.data.stats.clone();
+        let mine = self.settings.my_devices.clone();
         let col = self.cards.current.as_mut().unwrap();
         let mut changed = false;
         ui.add_space(6.0);
@@ -234,8 +236,50 @@ impl RomApp {
         }
 
         card(ui, |ui| {
-            section(ui, "Handheld firmware");
-            for p in profiles::PROFILES {
+            section(ui, "Device");
+            ui.label(
+                RichText::new(
+                    "Choose the handheld this card is for, and games it can't run are left \
+                     out. You can switch later: the games stay and the folders change to suit.",
+                )
+                .weak(),
+            );
+            let mut dev = col.device.clone();
+            if widgets::device_picker(
+                ui,
+                "card-device",
+                &mut dev,
+                &mine,
+                "Any device (don't check)",
+            ) {
+                col.set_device(dev.as_deref());
+                changed = true;
+            }
+            if let Some(d) = col.device() {
+                ui.label(RichText::new(format!("{} · {}", d.chip().name, d.chip().summary)).weak());
+                ui.horizontal(|ui| {
+                    ui.label("Games to include:");
+                    egui::ComboBox::from_id_salt("card-rule")
+                        .selected_text(col.card_rule.label())
+                        .show_ui(ui, |ui| {
+                            for r in CardRule::ALL {
+                                changed |= ui
+                                    .selectable_value(&mut col.card_rule, r, r.label())
+                                    .changed();
+                            }
+                        });
+                });
+            }
+            section(ui, "Firmware (folder layout)");
+            let layouts: Vec<&profiles::Profile> = match col.device() {
+                Some(d) => d
+                    .firmwares
+                    .iter()
+                    .filter_map(|f| profiles::get(f))
+                    .collect(),
+                None => profiles::PROFILES.iter().collect(),
+            };
+            for p in layouts {
                 let resp = ui.radio(col.profile == p.id, RichText::new(p.label).strong());
                 ui.label(RichText::new(format!("      {}", p.devices)).weak());
                 if resp.clicked() && col.profile != p.id {
@@ -393,6 +437,40 @@ impl RomApp {
             }
             section(ui, "Systems");
             changed |= systems_picker(ui, "card-systems", &mut col.systems, &stats);
+            if let Some(d) = col.device() {
+                // Which of the chosen systems the device can't run, or runs in part.
+                let chosen: Vec<&str> = stats
+                    .iter()
+                    .filter(|(id, st)| {
+                        st.count > 0 && (col.systems.is_empty() || col.systems.contains(id))
+                    })
+                    .map(|(id, _)| id.as_str())
+                    .collect();
+                let names = |want: compat::Support| {
+                    chosen
+                        .iter()
+                        .filter(|s| compat::support(d.chip, s) == want)
+                        .map(|s| systems::name_of(s))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                let none = names(compat::Support::None);
+                if !none.is_empty() && col.card_rule != CardRule::Ignore {
+                    ui.colored_label(
+                        widgets::warn_color(ui),
+                        format!("Left out, the {} can't run them: {none}", d.name),
+                    );
+                }
+                let some = names(compat::Support::Partial);
+                if !some.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Runs some games only: {some}. Ratings decide which (Library or Clean up)."
+                        ))
+                        .weak(),
+                    );
+                }
+            }
             changed |= filter_editor(
                 ui,
                 "card",
@@ -554,6 +632,68 @@ impl RomApp {
             ))
             .weak(),
         );
+        let mut leave_untested = false;
+        if let Some(d) = col.device() {
+            let c = &sel.compat;
+            ui.add_space(6.0);
+            ui.label(RichText::new(format!("On the {}", d.label())).strong());
+            if c.left_out > 0 {
+                ui.label(format!(
+                    "{} game(s) left out: they won't run on it",
+                    c.left_out
+                ));
+            }
+            if c.slowdown > 0 {
+                ui.label(format!("{} game(s) run with some slowdown", c.slowdown));
+            }
+            let untested: usize = c.untested.values().sum();
+            if untested > 0 {
+                for (sys, n) in &c.untested {
+                    ui.colored_label(
+                        widgets::warn_color(ui),
+                        format!(
+                            "{n} {} game(s) not rated for the {} yet",
+                            systems::name_of(sys),
+                            d.chip().name
+                        ),
+                    );
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Leave them out")
+                        .on_hover_text("Only put games known to run on the card")
+                        .clicked()
+                    {
+                        leave_untested = true;
+                    }
+                    ui.label(RichText::new("or rate them in the Library").weak());
+                });
+            }
+            if !c.picked_broken.is_empty() {
+                ui.colored_label(
+                    widgets::err_color(ui),
+                    format!(
+                        "{} hand-picked game(s) won't run on it: {}",
+                        c.picked_broken.len(),
+                        c.picked_broken
+                            .iter()
+                            .take(5)
+                            .map(|r| r.display_name())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+            }
+            if c.left_out == 0 && untested == 0 && c.picked_broken.is_empty() {
+                ui.label(RichText::new("Everything here runs on it.").weak());
+            }
+        }
+        if leave_untested {
+            if let Some(c) = self.cards.current.as_mut() {
+                c.card_rule = CardRule::OnlyKnown;
+            }
+            self.cards.mark_dirty();
+        }
 
         ui.add_space(12.0);
         ui.label(
@@ -629,6 +769,7 @@ impl RomApp {
             }
         });
 
+        let mut rate_played: Option<(Vec<i64>, String)> = None;
         if let Some((rep, dest, dry)) = &self.cards.export_result {
             ui.add_space(8.0);
             card(ui, |ui| {
@@ -669,6 +810,35 @@ impl RomApp {
                         ui.colored_label(widgets::warn_color(ui), n);
                     }
                 }
+                if !rep.suggest_playable.is_empty() {
+                    if let Some(d) = col.device() {
+                        ui.label(format!(
+                            "You've played {} game(s) on this card that aren't rated for the {} yet.",
+                            rep.suggest_playable.len(),
+                            d.chip().name
+                        ));
+                        if ui
+                            .button("Mark them Playable")
+                            .on_hover_text(
+                                rep.suggest_playable
+                                    .iter()
+                                    .take(20)
+                                    .map(|r| r.display_name())
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            )
+                            .clicked()
+                        {
+                            rate_played = Some((
+                                rep.suggest_playable
+                                    .iter()
+                                    .map(|r| r.id)
+                                    .collect::<Vec<_>>(),
+                                d.chip.to_string(),
+                            ));
+                        }
+                    }
+                }
                 if !rep.bios.copied.is_empty() {
                     ui.label(format!("BIOS: {}", rep.bios.copied.join(", ")));
                 }
@@ -698,6 +868,12 @@ impl RomApp {
                     );
                 }
             });
+        }
+        if let Some((ids, chip)) = rate_played {
+            self.rate(&ids, &chip, Some(tabularium_core::compat::Rating::Playable));
+            if let Some((rep, _, _)) = self.cards.export_result.as_mut() {
+                rep.suggest_playable.clear();
+            }
         }
     }
 

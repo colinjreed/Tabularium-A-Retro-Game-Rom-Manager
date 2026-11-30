@@ -2,6 +2,39 @@
 
 ## 0.2.9
 
+### New
+- **Build SD cards for a specific device.** Choose the handheld a card is
+  for by name (searchable, with your own handhelds first) and games it
+  can't run are left out. Tabularium knows each device's chip, so ratings
+  for one device cover every device with the same chip. Switching a card
+  to another device keeps the games and changes the folder layout to suit.
+  - Systems a device can't run at all (N64 on a Miyoo Mini, say) are left
+    out; for systems it runs only in part, each game is rated **Playable**,
+    **Some slowdown** or **Not compatible**.
+  - Choose what goes on the card: leave out games that won't run (the
+    default), only games known to run, only games that run well, or ignore
+    compatibility. Hand-picked games always go on, with a warning if they
+    won't run.
+  - The card's preview says what was left out, what runs with slowdown,
+    and which games aren't rated for the device yet, with a button to leave
+    those out too.
+- **Compatibility ratings.**
+  - **Community lists:** add a spreadsheet of games and how they run, from
+    a CSV file or a link (Google Sheets links work if shared with anyone),
+    in **Clean up → Device compatibility**. Lists can name the device or
+    chip on each row, or be for one device. **Find compatibility ratings**
+    downloads linked lists again and rates your games.
+  - **On import:** new games are rated from your lists straight away.
+  - **By hand:** select games in the Library and use **Runs on → Mark as**.
+    Your ratings always win over the lists.
+  - **From play history:** after copying to a card, games you've played on
+    it that aren't rated yet can be marked Playable in one click.
+- **Library filter by device:** show the games that run well, run with
+  slowdown, aren't rated yet, or won't run on a chosen handheld. Each
+  game's ratings show in its details.
+- **My handhelds** in Settings: the devices you build cards for, listed
+  first wherever you choose a device.
+
 ### Improved
 - **The computer stays awake while Tabularium is working.** Imports, artwork
   downloads, exports and other long tasks no longer stall halfway because

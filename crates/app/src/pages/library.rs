@@ -5,6 +5,7 @@ use crate::widgets::{self, page_title};
 use egui::{RichText, Ui};
 use std::collections::BTreeSet;
 use tabularium_core::collection::Collection;
+use tabularium_core::compat::{self, Rating, Verdict};
 use tabularium_core::library::{Rom, FINISHED, NOT_PLAYED, PLAYED};
 use tabularium_core::{human_size, systems};
 
@@ -37,6 +38,49 @@ impl PlayedFilter {
     }
 }
 
+/// Which games to show for the "Runs on" device.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RunsFilter {
+    /// Playable, or a whole system the device runs.
+    #[default]
+    Runs,
+    Slowdown,
+    Untested,
+    WontRun,
+}
+
+impl RunsFilter {
+    const ALL: [RunsFilter; 4] = [
+        RunsFilter::Runs,
+        RunsFilter::Slowdown,
+        RunsFilter::Untested,
+        RunsFilter::WontRun,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            RunsFilter::Runs => "Runs well",
+            RunsFilter::Slowdown => "Some slowdown",
+            RunsFilter::Untested => "Not rated yet",
+            RunsFilter::WontRun => "Won't run",
+        }
+    }
+
+    fn accepts(self, v: Verdict) -> bool {
+        match self {
+            RunsFilter::Runs => matches!(v, Verdict::Runs | Verdict::Rated(Rating::Playable)),
+            RunsFilter::Slowdown => v == Verdict::Rated(Rating::Slowdown),
+            RunsFilter::Untested => v == Verdict::Untested,
+            RunsFilter::WontRun => {
+                matches!(
+                    v,
+                    Verdict::Unsupported | Verdict::Rated(Rating::NotCompatible)
+                )
+            }
+        }
+    }
+}
+
 type FilterKey = (
     Option<String>,
     String,
@@ -45,6 +89,7 @@ type FilterKey = (
     Option<String>,
     PlayedFilter,
     u64,
+    Option<(String, RunsFilter)>,
 );
 
 #[derive(Default)]
@@ -56,6 +101,11 @@ pub struct LibraryView {
     pub genre: Option<String>,
     pub tag: Option<String>,
     pub played: PlayedFilter,
+    /// Show games by how they run on this device.
+    pub runs_on: Option<String>,
+    pub runs_filter: RunsFilter,
+    /// The device "Mark as" rates for.
+    pub rate_device: Option<String>,
     anchor: Option<usize>,
     /// The row the keyboard is on (moves with the arrow keys).
     cursor: Option<usize>,
@@ -264,6 +314,17 @@ impl RomApp {
                         ui.selectable_value(&mut self.view.played, f, f.label());
                     }
                 });
+            let mine = self.settings.my_devices.clone();
+            widgets::device_picker(ui, "runs-on", &mut self.view.runs_on, &mine, "Any device");
+            if self.view.runs_on.is_some() {
+                egui::ComboBox::from_id_salt("runs-filter")
+                    .selected_text(self.view.runs_filter.label())
+                    .show_ui(ui, |ui| {
+                        for f in RunsFilter::ALL {
+                            ui.selectable_value(&mut self.view.runs_filter, f, f.label());
+                        }
+                    });
+            }
         });
     }
 
@@ -277,6 +338,7 @@ impl RomApp {
             v.tag.clone(),
             v.played,
             self.data.version,
+            v.runs_on.clone().map(|d| (d, v.runs_filter)),
         );
         if self.view.key.as_ref() == Some(&key) {
             return;
@@ -300,6 +362,14 @@ impl RomApp {
             .filter(|(_, r)| key.3.as_ref().is_none_or(|g| r.genre.as_ref() == Some(g)))
             .filter(|(_, r)| key.4.as_ref().is_none_or(|t| r.tags.contains(t)))
             .filter(|(_, r)| key.5.accepts(r.played))
+            .filter(|(_, r)| {
+                let Some((dev, f)) = &key.7 else { return true };
+                let Some(d) = compat::device(dev) else {
+                    return true;
+                };
+                let rated = self.data.ratings.get(&r.id).and_then(|m| m.get(d.chip));
+                f.accepts(compat::verdict(d.chip, r, rated))
+            })
             .map(|(i, _)| i)
             .collect();
         self.view.key = Some(key);
@@ -557,6 +627,117 @@ impl RomApp {
         roms.iter().map(|r| r.id).collect()
     }
 
+    /// Rate games for a chip by hand (None clears).
+    pub fn rate(&mut self, ids: &[i64], chip: &str, rating: Option<Rating>) {
+        if let Some(lib) = &self.lib {
+            match compat::set_rating(lib, ids, chip, rating) {
+                Ok(()) => {
+                    let what = rating.map_or("Cleared the rating", |r| r.label());
+                    let chip_name = compat::chip(chip).map(|c| c.name).unwrap_or(chip);
+                    self.notify(format!(
+                        "{what}: {} game(s) on {chip_name} devices.",
+                        ids.len()
+                    ));
+                }
+                Err(e) => self.notify_err(e.to_string()),
+            }
+        }
+        self.reload();
+    }
+
+    /// "Mark as" for the chosen device: Playable / Some slowdown / Not compatible.
+    fn rate_editor(&mut self, ui: &mut Ui, ids: &[i64]) {
+        let mine = self.settings.my_devices.clone();
+        if self.view.rate_device.is_none() {
+            self.view.rate_device = self.view.runs_on.clone().or_else(|| mine.first().cloned());
+        }
+        ui.horizontal(|ui| {
+            ui.label("Mark as, on");
+            widgets::device_picker(
+                ui,
+                &format!("rate-device-{}", ids.len()),
+                &mut self.view.rate_device,
+                &mine,
+                "Choose a device…",
+            );
+        });
+        let Some(d) = self.view.rate_device.as_deref().and_then(compat::device) else {
+            return;
+        };
+        let chip = d.chip;
+        ui.label(
+            RichText::new(format!(
+                "Applies to every {} device.",
+                compat::chip(chip).map(|c| c.name).unwrap_or(chip)
+            ))
+            .weak()
+            .small(),
+        );
+        // Say so when the device can't run these systems at all.
+        let mut cant: Vec<&str> = self
+            .data
+            .roms
+            .iter()
+            .filter(|r| ids.contains(&r.id))
+            .filter(|r| compat::support(chip, &r.system) == compat::Support::None)
+            .map(|r| systems::name_of(&r.system))
+            .collect();
+        cant.dedup();
+        if !cant.is_empty() {
+            ui.colored_label(
+                widgets::warn_color(ui),
+                format!("The {} can't run {} games at all.", d.name, cant.join(", ")),
+            );
+        }
+        let mut pick: Option<Option<Rating>> = None;
+        ui.horizontal_wrapped(|ui| {
+            for r in Rating::ALL {
+                let b = egui::Button::new(RichText::new(r.label()).color(widgets::rating_color(r)));
+                if ui.add(b).clicked() {
+                    pick = Some(Some(r));
+                }
+            }
+            if ui
+                .button("Clear")
+                .on_hover_text("Remove your rating; the community lists' rating applies again")
+                .clicked()
+            {
+                pick = Some(None);
+            }
+        });
+        if let Some(r) = pick {
+            self.rate(ids, chip, r);
+            if r.is_none() {
+                // Bring list ratings back for these games.
+                if let Some(lib) = &self.lib {
+                    let _ = compat::apply_lists(lib);
+                }
+                self.reload();
+            }
+        }
+    }
+
+    /// The ratings a game has, by chip.
+    fn ratings_list(&mut self, ui: &mut Ui, rom: &Rom) {
+        let mine = self.settings.my_devices.clone();
+        let Some(map) = self.data.ratings.get(&rom.id).cloned() else {
+            return;
+        };
+        let mut rows: Vec<_> = map.into_iter().collect();
+        rows.sort_by_key(|(chip, _)| compat::CHIPS.iter().position(|c| c.id == chip));
+        for (chip, rated) in rows {
+            ui.horizontal_wrapped(|ui| {
+                widgets::rating_chip(ui, rated.rating);
+                ui.label(widgets::chip_label(&chip, &mine));
+                let from = match rated.source.strip_prefix("list:") {
+                    Some(l) => format!("from {l}"),
+                    None => "your rating".into(),
+                };
+                ui.label(RichText::new(from).weak().small());
+            });
+        }
+    }
+
     fn set_played(&mut self, ids: &[i64], state: u8) {
         if let Some(lib) = &self.lib {
             if let Err(e) = lib.set_played(ids, state) {
@@ -735,6 +916,8 @@ impl RomApp {
         }
         ui.label(RichText::new("Tags all of them have:").weak());
         self.tag_editor(ui, &ids, &common);
+        widgets::section(ui, "Runs on");
+        self.rate_editor(ui, &ids);
         ui.add_space(12.0);
         if ui.button(format!("Move {} to trash", roms.len())).clicked() {
             if let Some(lib) = &self.lib {
@@ -808,6 +991,9 @@ impl RomApp {
             }
             widgets::section(ui, "Tags");
             self.tag_editor(ui, &[rom.id], &rom.tags);
+            widgets::section(ui, "Runs on");
+            self.ratings_list(ui, rom);
+            self.rate_editor(ui, &[rom.id]);
             widgets::section(ui, "SD card");
             self.add_to_card_menu(ui, &[rom.id]);
         }

@@ -35,6 +35,11 @@ pub enum JobOutput {
     },
     /// Taken names merged or sent to the Trash.
     Resolved(tabularium_core::rename::ResolveReport),
+    /// Compatibility lists applied (and the list just added, with its size).
+    Compat {
+        added: Option<(String, usize)>,
+        report: tabularium_core::compat::ApplyReport,
+    },
     Error(String),
 }
 
