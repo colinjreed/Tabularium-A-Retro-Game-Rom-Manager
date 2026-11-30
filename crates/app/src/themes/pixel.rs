@@ -4,11 +4,11 @@
 //! and shown with chunky, unsmoothed pixels. Colour bands meet with ordered
 //! dithering, as on 8-bit hardware.
 
-use super::{c, hash3};
+use super::hash3;
 use egui::{Color32, ColorImage, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 
 /// Points per scene pixel.
-pub(super) const PX: f32 = 4.0;
+pub(super) const PX: f32 = 3.0;
 
 const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
@@ -20,284 +20,439 @@ fn rnd(x: i64, y: i64, seed: u32) -> f32 {
     hash3(x as u32, y as u32, seed) as f32 / u32::MAX as f32
 }
 
-/// Smooth 1-D noise in 0..1.
-fn noise(x: f32, seed: u32) -> f32 {
-    let i = x.floor();
-    let f = x - i;
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = rnd(i as i64, 0, seed);
-    let b = rnd(i as i64 + 1, 0, seed);
-    a + (b - a) * u
+/// Smooth 2-D value noise in 0..1.
+fn vnoise(x: f32, y: f32, seed: u32) -> f32 {
+    noise2(x, y, seed, true)
 }
 
-/// A colour along a ramp, dithered between neighbouring steps.
-fn ramp(cols: &[u32], t: f32, x: usize, y: usize) -> Color32 {
-    let f = t.clamp(0.0, 1.0) * (cols.len() - 1) as f32;
-    let i = f.floor() as usize;
-    let fr = f - i as f32;
-    if i + 1 < cols.len() && fr > bayer(x, y) {
-        c(cols[i + 1])
-    } else {
-        c(cols[i])
+/// 2-D value noise; without smoothing it's made of flat facets with sharp
+/// creases, like cut rock.
+fn noise2(x: f32, y: f32, seed: u32, smooth: bool) -> f32 {
+    let (xi, yi) = (x.floor(), y.floor());
+    let (fx, fy) = (x - xi, y - yi);
+    let s = |t: f32| if smooth { t * t * (3.0 - 2.0 * t) } else { t };
+    let (u, v) = (s(fx), s(fy));
+    let (xi, yi) = (xi as i64, yi as i64);
+    let a = rnd(xi, yi, seed);
+    let b = rnd(xi + 1, yi, seed);
+    let c_ = rnd(xi, yi + 1, seed);
+    let d = rnd(xi + 1, yi + 1, seed);
+    let top = a + (b - a) * u;
+    let bot = c_ + (d - c_) * u;
+    top + (bot - top) * v
+}
+
+fn fbm(x: f32, y: f32, seed: u32, octaves: u32) -> f32 {
+    let (mut sum, mut amp, mut norm, mut f) = (0.0, 1.0, 0.0, 1.0);
+    for o in 0..octaves {
+        sum += amp * vnoise(x * f, y * f, seed + o * 17);
+        norm += amp;
+        amp *= 0.5;
+        f *= 2.03;
     }
+    sum / norm
 }
 
-const SKY: &[u32] = &[
-    0x0f0920, 0x170c32, 0x22104a, 0x341660, 0x4d1a70, 0x6c1f78, 0x91287c, 0xb9347e, 0xe04a7c,
-    0xfa6874, 0xff8f62,
+/// Ridged noise: sharp crests, like rock ridges and gullies.
+fn ridged(x: f32, y: f32, seed: u32, octaves: u32) -> f32 {
+    ridged_with(x, y, seed, octaves, true)
+}
+
+/// Ridged noise made of flat facets.
+fn faceted(x: f32, y: f32, seed: u32, octaves: u32) -> f32 {
+    ridged_with(x, y, seed, octaves, false)
+}
+
+fn ridged_with(x: f32, y: f32, seed: u32, octaves: u32, smooth: bool) -> f32 {
+    let (mut sum, mut amp, mut norm, mut f) = (0.0, 1.0, 0.0, 1.0);
+    for o in 0..octaves {
+        let n = 1.0 - (2.0 * noise2(x * f, y * f, seed + o * 23, smooth) - 1.0).abs();
+        sum += amp * n * n;
+        norm += amp;
+        amp *= 0.5;
+        f *= 2.1;
+    }
+    sum / norm
+}
+
+type Rgb = [f32; 3];
+
+fn rgb(hex: u32) -> Rgb {
+    [
+        ((hex >> 16) & 255) as f32 / 255.0,
+        ((hex >> 8) & 255) as f32 / 255.0,
+        (hex & 255) as f32 / 255.0,
+    ]
+}
+
+fn lerp(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+/// A colour along a gradient of (position, colour) stops.
+fn grad(stops: &[(f32, u32)], t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    for w in stops.windows(2) {
+        let ((t0, c0), (t1, c1)) = (w[0], w[1]);
+        if t <= t1 {
+            return lerp(rgb(c0), rgb(c1), (t - t0) / (t1 - t0).max(1e-6));
+        }
+    }
+    rgb(stops[stops.len() - 1].1)
+}
+
+/// Quantise to a limited number of shades per channel, dithered, for the
+/// banded look of pixel art.
+fn post(c: Rgb, x: usize, y: usize, levels: f32) -> Color32 {
+    let d = bayer(x, y) - 0.5;
+    let q = |v: f32| (((v * levels + d).round() / levels).clamp(0.0, 1.0) * 255.0) as u8;
+    Color32::from_rgb(q(c[0]), q(c[1]), q(c[2]))
+}
+
+const SKY: &[(f32, u32)] = &[
+    (0.0, 0x0a061c),
+    (0.22, 0x1a0c3a),
+    (0.42, 0x381564),
+    (0.58, 0x641d78),
+    (0.72, 0x9c297c),
+    (0.84, 0xd8457b),
+    (0.93, 0xf97272),
+    (1.0, 0xffa95e),
 ];
-const SUN: &[u32] = &[0xffe76a, 0xffc94c, 0xffa13e, 0xff7448, 0xff4a68];
-const SEA: &[u32] = &[0x2a1452, 0x1f0f44, 0x170b36, 0x10082a, 0x0a061e];
-const TEAL: &[u32] = &[0x8af5d6, 0x4fd4b8, 0x2fa69c, 0x1f7a82, 0x175466, 0x10344a];
-const GLOW: u32 = 0xff4fa0;
-const RIM: u32 = 0xff86b6;
+const SUN: &[(f32, u32)] = &[
+    (0.0, 0xfff07a),
+    (0.35, 0xffc84e),
+    (0.65, 0xff8f45),
+    (1.0, 0xff4a6a),
+];
+const ROCK: &[(f32, u32)] = &[
+    (0.0, 0x081a2c),
+    (0.18, 0x0f2f45),
+    (0.34, 0x15505f),
+    (0.5, 0x1f7a7d),
+    (0.66, 0x34a596),
+    (0.8, 0x6bd6b8),
+    (0.92, 0xb4f7de),
+    (1.0, 0xeafff6),
+];
 
 /// The scene, `w` × `h` scene pixels.
 pub(super) fn scene(w: usize, h: usize) -> ColorImage {
-    let mut img = ColorImage::filled([w, h], c(SKY[0]));
+    let mut buf: Vec<Rgb> = vec![[0.0; 3]; w * h];
+    // Shades per channel when quantising: fewer for the rock, for crisp bands.
+    let mut levels: Vec<f32> = vec![22.0; w * h];
     let (wf, hf) = (w as f32, h as f32);
-    let hz = (hf * 0.6).round() as usize;
-    let (scx, scy) = (wf * 0.5, hf * 0.6 - hf * 0.07);
-    let r = hf * 0.21;
-    let mut put = |x: usize, y: usize, col: Color32| {
-        if x < w && y < h {
-            img.pixels[y * w + x] = col;
-        }
-    };
+    let hz = (hf * 0.6).round();
+    let hzi = hz as usize;
+    let (scx, scy) = (wf * 0.5, hz - hf * 0.075);
+    let r = hf * 0.2;
+    let idx = |x: usize, y: usize| y * w + x;
+    let glow = rgb(0xff4f9f);
 
-    // Sky, with stars high up and a glow round the sun.
-    for y in 0..hz {
-        let t = (y as f32 / hz as f32).powf(1.15);
+    // Sky: a smooth dusk gradient, a glow round the sun and warm haze low down.
+    for y in 0..hzi {
+        let t = (y as f32 / hz).powf(1.2);
         for x in 0..w {
-            let mut col = ramp(SKY, t, x, y);
-            let d = ((x as f32 - scx).powi(2) + (y as f32 - scy).powi(2)).sqrt() / r;
-            if d < 1.7 {
-                let g = ((1.7 - d) / 0.7).clamp(0.0, 1.0) * 0.55;
-                if g > bayer(x, y) {
-                    col = super::mix(col, c(GLOW), 0.45);
+            let mut c = grad(SKY, t);
+            let d = ((x as f32 - scx).powi(2) + ((y as f32 - scy) * 1.25).powi(2)).sqrt() / r;
+            if d > 0.95 {
+                let g = (-(d - 1.0) * 1.6).exp() * 0.55;
+                c = lerp(c, glow, g);
+            }
+            let haze = ((y as f32 - hz * 0.7) / (hz * 0.3)).clamp(0.0, 1.0);
+            let near = 1.0 - ((x as f32 - scx).abs() / (wf * 0.6)).min(1.0);
+            c = lerp(c, rgb(0xffb36a), haze * haze * near * 0.35);
+            buf[idx(x, y)] = c;
+        }
+    }
+    // Stars: small and faint, a few bright ones with a twinkle cross.
+    for y in 0..(hz * 0.55) as usize {
+        let fade = 1.0 - y as f32 / (hz * 0.55);
+        for x in 0..w {
+            let n = rnd(x as i64, y as i64, 7);
+            if n < 0.004 * fade {
+                let tint = if rnd(x as i64, y as i64, 8) < 0.7 {
+                    0xfff3d0
+                } else {
+                    0xc8b4ff
+                };
+                let b = 0.5 + rnd(x as i64, y as i64, 9) * 0.5;
+                buf[idx(x, y)] = lerp(buf[idx(x, y)], rgb(tint), b);
+                if n < 0.00035 * fade && x > 1 && x + 2 < w && y > 1 {
+                    for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                        let (xx, yy) = ((x as i64 + dx) as usize, (y as i64 + dy) as usize);
+                        buf[idx(xx, yy)] = lerp(buf[idx(xx, yy)], rgb(tint), 0.45);
+                    }
                 }
             }
-            if t < 0.5 && rnd(x as i64, y as i64, 7) < 0.006 * (1.0 - t / 0.5) {
-                col = if rnd(x as i64, y as i64, 8) < 0.7 {
-                    c(0xfff3c8)
-                } else {
-                    c(0xc8b4ff)
-                };
-            }
-            put(x, y, col);
         }
     }
 
     // The sun, striped across its lower half.
     let top = scy - r;
-    let stripes_from = scy - r * 0.5;
-    for y in (top.max(0.0) as usize)..hz {
+    let stripes_from = scy - r * 0.45;
+    for y in (top.max(0.0) as usize)..hzi {
         let yf = y as f32;
         if yf > stripes_from {
-            let rel = (yf - stripes_from) / (hz as f32 - stripes_from);
-            let period = (r * 0.2).max(4.0);
-            let gap = 0.1 + rel * 0.5;
-            if ((yf - stripes_from) / period).fract() < gap {
+            let rel = (yf - stripes_from) / (hz - stripes_from);
+            let period = (r * 0.17).max(4.0);
+            if ((yf - stripes_from) / period).fract() < 0.08 + rel * 0.5 {
                 continue;
             }
         }
-        let t = (yf - top) / (hz as f32 - top);
+        let t = (yf - top) / (hz - top);
         for x in 0..w {
-            if ((x as f32 - scx).powi(2) + (yf - scy).powi(2)).sqrt() <= r {
-                put(x, y, ramp(SUN, t, x, y));
+            let d = ((x as f32 - scx).powi(2) + (yf - scy).powi(2)).sqrt();
+            if d <= r {
+                let mut c = grad(SUN, t);
+                // A brighter core.
+                c = lerp(c, rgb(0xfffbe0), (1.0 - d / r).powi(3) * 0.35);
+                buf[idx(x, y)] = c;
             }
         }
     }
 
-    // Streaky clouds, lit pink from below: (height, centre, length as
-    // fractions; rows).
-    let clouds: [(f32, f32, f32, usize); 8] = [
-        (0.08, 0.24, 0.34, 4),
-        (0.14, 0.80, 0.28, 3),
-        (0.24, 0.55, 0.40, 5),
-        (0.30, 0.12, 0.26, 3),
-        (0.38, 0.38, 0.30, 3),
-        (0.47, 0.72, 0.38, 4),
-        (0.55, 0.22, 0.24, 3),
-        (0.62, 0.55, 0.22, 2),
-    ];
-    for (i, (cy, cx, len, rows)) in clouds.iter().enumerate() {
-        let y0 = (hz as f32 * cy) as usize;
-        let seed = 40 + i as u32 * 3;
-        for row in 0..*rows {
-            // Wider in the middle rows, each row shifted a little.
-            let mid = (*rows as f32 - 1.0) / 2.0;
-            let shrink = ((row as f32 - mid).abs() / (mid + 1.0)) * 0.55;
-            let half = wf * len * 0.5 * (1.0 - shrink) * (0.8 + noise(row as f32, seed) * 0.4);
-            let shift = (noise(row as f32 * 1.7, seed + 1) - 0.5) * wf * len * 0.5;
-            let x0 = (wf * cx - half + shift).max(0.0) as usize;
-            let x1 = ((wf * cx + half + shift).max(0.0) as usize).min(w);
-            let bottom = row + 1 == *rows;
-            for x in x0..x1 {
-                if (x - x0 < 4 || x1 - x < 4) && rnd(x as i64, row as i64, seed + 2) < 0.45 {
-                    continue; // ragged ends
-                }
-                let edge = (x as f32 - x0 as f32).min(x1 as f32 - x as f32) / half.max(1.0);
-                let col = if bottom {
-                    if edge > 0.15 && bayer(x, y0 + row) < 0.6 {
-                        c(0xffa6c8) // lit underside
-                    } else {
-                        c(0xe0628f)
-                    }
-                } else if row == 0 {
-                    c(0x5a2275)
-                } else if bayer(x, y0 + row) < 0.25 + row as f32 * 0.15 {
-                    c(0xb8417f)
-                } else {
-                    c(0x80307c)
-                };
-                put(x, y0 + row * 2, col);
-                put(x, y0 + row * 2 + 1, col);
-            }
-        }
-    }
-
-    // Low purple hills along the horizon.
-    for x in 0..w {
-        let hh = 1.0 + noise(x as f32 * 0.06, 3) * hf * 0.035 + noise(x as f32 * 0.2, 4) * 2.0;
-        let ridge = hz as f32 - hh;
-        for y in (ridge.max(0.0) as usize)..hz {
-            let col = if (y as f32) < ridge + 1.0 {
-                c(0x7a3a94)
-            } else if bayer(x, y) < 0.5 {
-                c(0x3a1d63)
-            } else {
-                c(0x2e1752)
-            };
-            put(x, y, col);
-        }
-    }
-
-    // The sea, with the sun's reflection breaking into streaks.
-    for y in hz..h {
-        let t = (y - hz) as f32 / (h - hz).max(1) as f32;
+    // Clouds: long streaks, lit pink and orange from below.
+    let density = |x: f32, y: f32| {
+        let t = y / hz;
+        // Bands where clouds gather.
+        let bands = (t * 9.0 + fbm(x * 0.004, 3.0, 70, 2) * 2.0).sin() * 0.5 + 0.5;
+        let n = fbm(x * 0.012, y * 0.09, 71, 5);
+        (n - 0.52 + bands * 0.14) * (if t < 0.9 { 1.0 } else { (1.0 - t) * 10.0 })
+    };
+    for y in 2..hzi.saturating_sub(4) {
         for x in 0..w {
-            let mut col = ramp(SEA, t, x, y);
-            let dx = (x as f32 - scx).abs();
-            let hw = r * (0.55 + t * 1.1);
-            if dx < hw {
-                let cell = (x as f32 / (2.0 + t * 5.0)) as i64;
-                let p = 0.75 - dx / hw * 0.6 - t * 0.15;
-                if (y - hz).is_multiple_of(2) && rnd(cell, y as i64, 11) < p {
-                    col = ramp(SUN, 0.15 + t * 0.7 + dx / hw * 0.3, x, y);
-                }
-            } else if rnd(x as i64 / 3, y as i64, 12) < 0.012 && (y - hz) % 2 == 1 {
-                col = if rnd(x as i64, y as i64, 13) < 0.5 {
-                    c(0x3fd8c8)
-                } else {
-                    c(0xc94a8f)
-                };
+            let (xf, yf) = (x as f32, y as f32);
+            let d = density(xf, yf);
+            if d <= 0.0 {
+                continue;
             }
-            put(x, y, col);
+            let below = density(xf, yf + 2.0);
+            let above = density(xf, yf - 2.0);
+            let t = yf / hz;
+            let near_sun = 1.0 - ((xf - scx).abs() / (wf * 0.5)).min(1.0);
+            let lit = grad(
+                &[(0.0, 0xd6578f), (0.6, 0xff8a8a), (1.0, 0xffb870)],
+                t + near_sun * 0.2,
+            );
+            let body = grad(&[(0.0, 0x3a1857), (0.5, 0x6a2673), (1.0, 0xa23a7c)], t);
+            let mut c = body;
+            if below < d * 0.6 {
+                c = lerp(body, lit, 0.85); // underside catching the sun
+            } else if above < d * 0.5 {
+                c = lerp(body, rgb(0x2a1145), 0.4); // shaded top
+            }
+            let a = (d * 9.0).clamp(0.0, 0.95);
+            buf[idx(x, y)] = lerp(buf[idx(x, y)], c, a);
         }
     }
-    for x in 0..w {
-        if rnd(x as i64, 0, 14) < 0.85 {
-            put(x, hz, c(0xff7fae));
+    // A few birds near the sun.
+    for (bx, by) in [(0.38, 0.33), (0.41, 0.3), (0.44, 0.35), (0.62, 0.27)] {
+        let (x, y) = ((wf * bx) as usize, (hz * by) as usize);
+        for (dx, dy) in [(-2i64, -1i64), (-1, 0), (0, 0), (1, 0), (2, -1)] {
+            let (xx, yy) = ((x as i64 + dx) as usize, (y as i64 + dy) as usize);
+            if xx < w && yy < h {
+                buf[idx(xx, yy)] = rgb(0x1c0b30);
+            }
         }
     }
 
-    // Teal mountains framing the sea, lit from the sun, with a pink rim of
-    // light along their ridges.
-    let ridge_left = |x: f32| {
-        let xl = wf * 0.38;
-        let u = (x / xl).clamp(0.0, 1.2);
-        hf * 0.2
-            + hf * 0.86 * u.powf(1.5)
-            + (noise(x * 0.12, 21) - 0.5) * hf * 0.1 * (1.0 - u).max(0.0)
-            + (noise(x * 0.45, 22) - 0.5) * hf * 0.025
+    // Lighting for rock seen as a height field: shade from the slope
+    // towards the sun.
+    let shade_rock = |x: f32, y: f32, seed: u32, sx: f32, sy: f32, light: (f32, f32)| {
+        let hgt = |x: f32, y: f32| ridged(x * sx + y * 0.012, y * sy, seed, 5);
+        let gx = hgt(x + 1.0, y) - hgt(x - 1.0, y);
+        let gy = hgt(x, y + 1.0) - hgt(x, y - 1.0);
+        (gx * light.0 + gy * light.1) * 6.0
     };
-    let ridge_right = |x: f32| {
-        let xr = wf * 0.32;
-        let u = ((wf - 1.0 - x) / xr).clamp(0.0, 1.2);
-        hf * 0.3
-            + hf * 0.78 * u.powf(1.4)
-            + (noise(x * 0.12, 31) - 0.5) * hf * 0.1 * (1.0 - u).max(0.0)
-            + (noise(x * 0.45, 32) - 0.5) * hf * 0.025
-    };
-    // A hazy purple range behind them.
-    let far = |x: f32, left: bool| {
-        let u = if left {
-            x / (wf * 0.5)
-        } else {
-            (wf - 1.0 - x) / (wf * 0.45)
-        };
-        let u = u.clamp(0.0, 1.3);
-        hf * 0.32
-            + hf * 0.34 * u.powf(1.2)
-            + (noise(x * 0.09, if left { 61 } else { 62 }) - 0.5) * hf * 0.12 * (1.0 - u).max(0.0)
+
+    // Far range: hazy mauve peaks low on the horizon.
+    let far = |x: f32| {
+        let side = ((x - scx).abs() / (wf * 0.5)).min(1.0);
+        hz - hf * (0.03 + 0.2 * side.powf(1.6)) * (0.6 + ridged(x * 0.02, 1.0, 81, 4) * 0.7)
     };
     for x in 0..w {
         let xf = x as f32;
-        let top = far(xf, true).min(far(xf, false));
-        for y in (top.max(0.0) as usize)..hz {
-            let depth = y as f32 - top;
-            let col = if depth < 1.0 {
-                c(0xc0609a)
-            } else {
-                ramp(
-                    &[0x5d2f8a, 0x4a2678, 0x3a1d63],
-                    depth / (hz as f32 - top).max(1.0),
-                    x,
-                    y,
-                )
-            };
-            put(x, y, col);
+        let top = far(xf);
+        for y in (top.max(0.0) as usize)..hzi {
+            let yf = y as f32;
+            let l = shade_rock(xf, yf, 82, 0.05, 0.05, (0.7, -0.4));
+            let base = lerp(rgb(0x6a3c8c), rgb(0x8e4c96), 0.5 + l);
+            let mist = ((yf - top).max(0.0) / (hz - top).max(1.0)).powf(0.7);
+            buf[idx(x, y)] = lerp(base, rgb(0xd86a92), mist * 0.55);
         }
     }
-    for (ridge, facing_right) in [
-        (&ridge_left as &dyn Fn(f32) -> f32, true),
-        (&ridge_right as &dyn Fn(f32) -> f32, false),
+
+    // Middle ranges: blue-teal, in front of the far peaks.
+    let mid_left = |x: f32| {
+        let u = (x / (wf * 0.46)).clamp(0.0, 1.4);
+        hf * 0.3 + hf * 0.32 * u.powf(1.8) - ridged(x * 0.03, 2.0, 91, 4) * hf * 0.08
+    };
+    let mid_right = |x: f32| {
+        let u = ((wf - x) / (wf * 0.42)).clamp(0.0, 1.4);
+        hf * 0.34 + hf * 0.3 * u.powf(1.8) - ridged(x * 0.03, 5.0, 92, 4) * hf * 0.08
+    };
+    for x in 0..w {
+        let xf = x as f32;
+        let top = mid_left(xf).min(mid_right(xf));
+        let left = mid_left(xf) <= mid_right(xf);
+        for y in (top.max(0.0) as usize)..hzi {
+            let yf = y as f32;
+            let light = if left { (0.8, -0.4) } else { (-0.8, -0.4) };
+            let l = shade_rock(xf, yf, 93, 0.04, 0.03, light);
+            let depth = (yf - top).max(0.0) / (hz - top).max(1.0);
+            let base = grad(
+                &[(0.0, 0x1d2e5c), (0.5, 0x2f5c84), (1.0, 0x5aa4ae)],
+                0.45 + l - depth * 0.25,
+            );
+            let mut c = if yf - top < 1.0 {
+                lerp(base, rgb(0xff8fb8), 0.6)
+            } else {
+                base
+            };
+            c = lerp(c, rgb(0xc8628e), depth.powf(1.5) * 0.45); // mist at the foot
+            buf[idx(x, y)] = c;
+        }
+    }
+
+    // The sea.
+    for y in hzi..h {
+        let t = (y as f32 - hz) / (hf - hz).max(1.0);
+        for x in 0..w {
+            let xf = x as f32;
+            let mut c = grad(
+                &[
+                    (0.0, 0x4a2068),
+                    (0.08, 0x2a1452),
+                    (0.4, 0x170b38),
+                    (1.0, 0x070418),
+                ],
+                t,
+            );
+            // Perspective waves: thin near the horizon, longer below.
+            let freq = 0.5 / (0.25 + t * 3.0);
+            let wv = vnoise(xf * freq * 0.25, y as f32 * 0.9, 101);
+            if wv > 0.72 {
+                c = lerp(c, rgb(0x5a3a8c), (wv - 0.72) * 2.5);
+            } else if wv < 0.25 {
+                c = lerp(c, rgb(0x04020e), 0.35);
+            }
+            // The sun's reflection: a glowing column breaking into streaks.
+            let dx = (xf - scx).abs();
+            let hw = r * (0.55 + t * 1.15);
+            if dx < hw * 1.6 {
+                c = lerp(c, rgb(0xb03a7e), (1.0 - dx / (hw * 1.6)).powi(2) * 0.35);
+            }
+            if dx < hw {
+                let cell = (xf / (1.5 + t * 4.0)) as i64;
+                let p = 0.8 - dx / hw * 0.65 - t * 0.12;
+                if (y - hzi).is_multiple_of(2) && rnd(cell, y as i64, 11) < p {
+                    c = lerp(
+                        grad(SUN, 0.2 + t * 0.7 + dx / hw * 0.25),
+                        rgb(0xffffff),
+                        0.05,
+                    );
+                }
+            } else if rnd(xf as i64 / 2, y as i64, 12) < 0.006 && (y - hzi) % 2 == 1 {
+                c = rgb(if rnd(x as i64, y as i64, 13) < 0.5 {
+                    0x46d8c8
+                } else {
+                    0xd25a98
+                });
+            }
+            buf[idx(x, y)] = c;
+        }
+    }
+    // The horizon line, glowing.
+    for x in 0..w {
+        let near = 1.0 - ((x as f32 - scx).abs() / (wf * 0.5)).min(1.0);
+        buf[idx(x, hzi)] = lerp(buf[idx(x, hzi)], rgb(0xffa0c0), 0.4 + near * 0.5);
+    }
+
+    // Front mountains: rich teal rock with big lit and shadowed faces cut by
+    // gullies, a rim of light along the ridges, and warm glints.
+    let front_left = |x: f32| {
+        let u = (x / (wf * 0.4)).clamp(0.0, 1.4);
+        hf * 0.2 + hf * 0.88 * u.powf(1.35)
+            - faceted(x * 0.012, 7.0, 121, 3) * hf * 0.3 * (1.15 - u).max(0.0)
+            - faceted(x * 0.07, 7.0, 123, 2) * hf * 0.03
+    };
+    let front_right = |x: f32| {
+        let u = ((wf - 1.0 - x) / (wf * 0.34)).clamp(0.0, 1.4);
+        hf * 0.28 + hf * 0.82 * u.powf(1.3)
+            - faceted(x * 0.012, 9.0, 122, 3) * hf * 0.28 * (1.15 - u).max(0.0)
+            - faceted(x * 0.07, 9.0, 124, 2) * hf * 0.03
+    };
+    for (ridge, sun_right, seed) in [
+        (&front_left as &dyn Fn(f32) -> f32, true, 131u32),
+        (&front_right as &dyn Fn(f32) -> f32, false, 132u32),
     ] {
+        let lean = if sun_right { 1.0 } else { -1.0 };
+        // Light from the sun's side and from above.
+        let (lx, ly) = (0.8 * lean, -0.55);
+        // The rock as a height field: broad buttresses running down the
+        // slope, with finer gullies on top.
+        let height = |x: f32, y: f32| {
+            let xs = x - lean * y * 0.55;
+            faceted(xs * 0.02, y * 0.013, seed, 3) * 0.75
+                + faceted(xs * 0.06, y * 0.035, seed + 40, 2) * 0.25
+        };
         for x in 0..w {
             let xf = x as f32;
             let top = ridge(xf);
             if top >= hf {
                 continue;
             }
-            let slope = ridge(xf + 1.0) - ridge(xf - 1.0);
-            let lit = if facing_right {
-                slope > 0.0
-            } else {
-                slope < 0.0
-            };
+            let slope = ridge(xf + 2.0) - ridge(xf - 2.0);
+            let facing = if sun_right { slope } else { -slope };
             for y in (top.max(0.0) as usize)..h {
-                let depth = y as f32 - top;
-                let col = if depth < 1.0 {
-                    if lit {
-                        c(TEAL[0])
+                let yf = y as f32;
+                let depth = (yf - top).max(0.0);
+                let gx = height(xf + 1.5, yf) - height(xf - 1.5, yf);
+                let gy = height(xf, yf + 1.5) - height(xf, yf - 1.5);
+                let l = (gx * lx + gy * ly) * 5.5;
+                let mut v = 0.52 + l + (facing * 0.03).clamp(-0.12, 0.12);
+                v -= (depth / (hf * 0.6)).min(1.0) * 0.32; // darker lower down
+                let gully = faceted((xf - lean * yf * 0.55) * 0.06, yf * 0.035, seed + 40, 2);
+                if gully > 0.9 {
+                    v -= 0.12; // deep cracks
+                }
+                let mut c = grad(ROCK, v);
+                let mut lv = 11.0;
+                if depth < 1.5 {
+                    c = if facing > -0.3 {
+                        rgb(0xd8fff0)
                     } else {
-                        c(RIM)
-                    }
-                } else {
-                    // Rock faces: diagonal facets catching the light or not.
-                    let lean = if facing_right { 1.0 } else { -1.0 };
-                    let face = noise((xf * 0.16 + lean * y as f32 * 0.1) * 1.0, 23);
-                    let facet = if face > 0.55 {
-                        -0.9
-                    } else if face < 0.35 {
-                        1.1
-                    } else {
-                        0.0
+                        rgb(0xff94c0)
                     };
-                    let mut i = if lit { 1.3 } else { 2.5 } + facet + depth / (hf * 0.25);
-                    if rnd(x as i64 / 3, y as i64, 24) < 0.07 {
-                        i += 1.0; // crags
-                    }
-                    let i = i.clamp(1.0, (TEAL.len() - 1) as f32);
-                    if lit && rnd(x as i64, y as i64, 25) < 0.006 {
-                        c(0xffd36a)
+                    lv = 22.0;
+                } else if depth < 4.0 && facing > 0.0 {
+                    c = lerp(c, rgb(0x9af0d4), 0.35);
+                }
+                // Glints of warm light on sunlit faces.
+                if v > 0.6 && rnd(x as i64 / 2, y as i64, seed + 5) < 0.01 {
+                    c = rgb(if rnd(x as i64, y as i64, seed + 6) < 0.6 {
+                        0xffd27a
                     } else {
-                        ramp(TEAL, i / (TEAL.len() - 1) as f32, x, y)
-                    }
-                };
-                put(x, y, col);
+                        0xff9ec4
+                    });
+                    lv = 22.0;
+                }
+                buf[idx(x, y)] = c;
+                levels[idx(x, y)] = lv;
             }
+        }
+    }
+
+    let mut img = ColorImage::filled([w, h], Color32::BLACK);
+    for y in 0..h {
+        for x in 0..w {
+            img.pixels[idx(x, y)] = post(buf[idx(x, y)], x, y, levels[idx(x, y)]);
         }
     }
     img
