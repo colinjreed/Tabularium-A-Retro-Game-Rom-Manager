@@ -33,6 +33,8 @@ pub enum JobOutput {
         report: tabularium_core::rename::FixReport,
         applied: bool,
     },
+    /// Games whose files were found in the trash and put back.
+    LostFiles(tabularium_core::library::LostFiles),
     /// Taken names merged or sent to the Trash.
     Resolved(tabularium_core::rename::ResolveReport),
     /// Compatibility lists applied (and the list just added, with its size).

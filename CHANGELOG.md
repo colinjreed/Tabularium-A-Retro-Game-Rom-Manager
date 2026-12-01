@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.10
+
+### Fixed
+- **Merging taken names could fail and misplace files.** Moving a game to
+  the Trash when the Trash already held a file with the same name failed
+  with "UNIQUE constraint failed: roms.path", after moving the file, so
+  the game stayed in the Library with its file in the Trash (and the
+  earlier file there was replaced). Now nothing is ever overwritten: a
+  name that's already in the Trash goes in a numbered folder inside it,
+  and if anything goes wrong the files are moved back. A merge that can't
+  finish is undone.
+- **Clean up's results list** no longer crams every reason into one line:
+  they're counted by kind (exact duplicate, 1G1R, …), largest first.
+
+### New
+- **Clean up → Missing files:** checks every game's files are where the
+  library expects them, and puts back games whose files ended up in the
+  Trash because of the problem above. **If a merge reported "couldn't be
+  done" errors, run this first**, then merge again.
+- **Clean up → Trash:** shows how much is in the Trash, with an **Empty
+  trash** button.
+
 ## 0.2.9
 
 ### New
