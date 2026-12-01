@@ -106,6 +106,42 @@ impl RomApp {
                 card(ui, |ui| self.compat_card(ui));
                 ui.add_space(10.0);
                 card(ui, |ui| {
+                    section(ui, "Trash");
+                    let n = self.data.trashed.len();
+                    let bytes: u64 = self.data.trashed.iter().map(|r| r.total_size).sum();
+                    if n == 0 {
+                        ui.label(RichText::new("The trash is empty.").weak());
+                    } else {
+                        ui.label(format!(
+                            "{n} game(s) in the trash, using {}. Restore them from Library > Trash, \
+                             or empty it to free the space for good.",
+                            human_size(bytes)
+                        ));
+                        if ui
+                            .add_enabled(!self.busy(), egui::Button::new("Empty trash…"))
+                            .clicked()
+                        {
+                            self.clean.confirm_empty_trash = true;
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                card(ui, |ui| {
+                    section(ui, "Missing files");
+                    ui.label(
+                        "Checks every game's files are where the library expects them. Games \
+                         whose files ended up in the Trash (a problem in versions up to 0.2.9 \
+                         when merging duplicates) are put back.",
+                    );
+                    if ui
+                        .add_enabled(!self.busy(), egui::Button::new("Find missing files"))
+                        .clicked()
+                    {
+                        self.start_find_lost(ui.ctx());
+                    }
+                });
+                ui.add_space(10.0);
+                card(ui, |ui| {
                     section(ui, "Systems");
                     if systems_picker(ui, "clean-systems", &mut self.clean.systems, &self.data.stats) {
                         self.clean.results = None;
@@ -221,19 +257,28 @@ impl RomApp {
             .strong()
             .size(crate::themes::fs(15.0)),
         );
+        // Count by kind of reason ("exact duplicate of Tetris" counts as
+        // "exact duplicate"), largest first.
         let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
         for r in results {
-            *by_reason
-                .entry(r.reason.split(':').next().unwrap_or("").to_string())
-                .or_default() += 1;
+            *by_reason.entry(reason_kind(&r.reason)).or_default() += 1;
         }
-        ui.label(
-            by_reason
-                .iter()
-                .map(|(k, v)| format!("{k}: {v}"))
-                .collect::<Vec<_>>()
-                .join(" · "),
-        );
+        let mut kinds: Vec<(String, usize)> = by_reason.into_iter().collect();
+        kinds.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        egui::Grid::new("clean-kinds")
+            .num_columns(2)
+            .spacing([12.0, 2.0])
+            .show(ui, |ui| {
+                for (k, n) in kinds.iter().take(12) {
+                    ui.label(k);
+                    ui.label(n.to_string());
+                    ui.end_row();
+                }
+            });
+        if kinds.len() > 12 {
+            let rest: usize = kinds[12..].iter().map(|(_, n)| n).sum();
+            ui.label(RichText::new(format!("{rest} for other reasons")).weak());
+        }
         ui.add_space(6.0);
         if ui
             .add_enabled(
@@ -263,6 +308,20 @@ impl RomApp {
         if results.len() > 3000 {
             ui.label(format!("…and {} more", results.len() - 3000));
         }
+    }
+
+    fn start_find_lost(&mut self, ctx: &egui::Context) {
+        let Some(root) = self.library_root() else {
+            return;
+        };
+        self.job = Some(Job::spawn(
+            "Checking files",
+            ctx,
+            move |rep| match Library::open(&root).and_then(|lib| lib.find_lost_files(rep)) {
+                Ok(r) => JobOutput::LostFiles(r),
+                Err(e) => JobOutput::Error(e.to_string()),
+            },
+        ));
     }
 
     fn start_scummvm_ids(&mut self, ctx: &egui::Context) {
@@ -652,5 +711,26 @@ impl RomApp {
             }
             JobOutput::Trashed(n)
         }));
+    }
+}
+
+/// The kind of reason a ROM is removed, without the game it names:
+/// "exact duplicate of Tetris" → "exact duplicate", "1G1R: kept X" → "1G1R".
+fn reason_kind(reason: &str) -> String {
+    let r = reason.split(':').next().unwrap_or(reason);
+    r.split(" of ").next().unwrap_or(r).trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reasons_group_by_kind() {
+        use super::reason_kind;
+        assert_eq!(
+            reason_kind("exact duplicate of 0003 Mortal Kombat 3"),
+            "exact duplicate"
+        );
+        assert_eq!(reason_kind("1G1R: kept Sonic (USA)"), "1G1R");
+        assert_eq!(reason_kind("Betas"), "Betas");
     }
 }

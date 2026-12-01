@@ -310,3 +310,68 @@ fn taken_names_can_be_merged_or_trashed() {
     // Nothing deleted: the copies that went are in the Trash.
     assert_eq!(lib.roms(&[], "trashed").unwrap().len(), 3);
 }
+
+#[test]
+fn trashing_never_overwrites_and_lost_files_come_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    write(&src.join("a/Columns.md"), b"columns one");
+    let lib = Library::create(&tmp.path().join("lib")).unwrap();
+    import(&lib, &[src], &ImportOptions::default(), &Silent).unwrap();
+    let first = lib.active().unwrap().remove(0);
+    lib.trash(&first, "test").unwrap();
+    // A different game with the same file name arrives and is trashed too.
+    let more = tmp.path().join("more");
+    write(&more.join("b/Columns.md"), b"columns two");
+    import(&lib, &[more], &ImportOptions::default(), &Silent).unwrap();
+    let second = lib.active().unwrap().remove(0);
+    lib.trash(&second, "test").unwrap();
+    // Both files survive, under different paths.
+    let trashed = lib.roms(&[], "trashed").unwrap();
+    assert_eq!(trashed.len(), 2);
+    let paths: Vec<&str> = trashed.iter().map(|r| r.path.as_str()).collect();
+    assert!(paths.contains(&"trash/genesis/Columns.md"), "{paths:?}");
+    assert!(paths.contains(&"trash/genesis/2/Columns.md"), "{paths:?}");
+    assert_eq!(
+        fs::read(lib.root.join("trash/genesis/Columns.md")).unwrap(),
+        b"columns one"
+    );
+    assert_eq!(
+        fs::read(lib.root.join("trash/genesis/2/Columns.md")).unwrap(),
+        b"columns two"
+    );
+    // Restoring one from the numbered folder works.
+    let back = trashed.iter().find(|r| r.path.contains("/2/")).unwrap();
+    lib.restore(back).unwrap();
+    assert_eq!(
+        fs::read(lib.root.join("roms/genesis/Columns.md")).unwrap(),
+        b"columns two"
+    );
+
+    // A file moved into the trash without the database knowing (as an earlier
+    // version could do) is found and put back; one that's really gone isn't.
+    fs::rename(
+        lib.root.join("roms/genesis/Columns.md"),
+        lib.root.join("trash/genesis/3/Columns.md"),
+    )
+    .or_else(|_| {
+        fs::create_dir_all(lib.root.join("trash/genesis/3"))?;
+        fs::rename(
+            lib.root.join("roms/genesis/Columns.md"),
+            lib.root.join("trash/genesis/3/Columns.md"),
+        )
+    })
+    .unwrap();
+    let rep = lib.find_lost_files(&Silent).unwrap();
+    assert_eq!((rep.restored, rep.missing.len()), (1, 0));
+    assert_eq!(
+        fs::read(lib.root.join("roms/genesis/Columns.md")).unwrap(),
+        b"columns two"
+    );
+    fs::remove_file(lib.root.join("roms/genesis/Columns.md")).unwrap();
+    let rep = lib.find_lost_files(&Silent).unwrap();
+    assert_eq!(
+        (rep.restored, rep.missing),
+        (0, vec!["Columns".to_string()])
+    );
+}

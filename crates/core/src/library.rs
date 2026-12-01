@@ -164,6 +164,15 @@ pub struct SystemStats {
     pub trashed: u64,
 }
 
+/// What `find_lost_files` found.
+#[derive(Debug, Clone, Default)]
+pub struct LostFiles {
+    /// Games whose files were found in the trash and put back.
+    pub restored: usize,
+    /// Games whose files are still missing.
+    pub missing: Vec<String>,
+}
+
 pub struct Library {
     pub root: PathBuf,
     pub(crate) db: Connection,
@@ -749,24 +758,78 @@ impl Library {
     }
 
     // ------------------------------------------------------------ trash
+    /// Whether another ROM's main file is at this path (relative to the root).
+    fn path_taken(&self, relpath: &str, except: i64) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare("SELECT 1 FROM roms WHERE path = ?1 COLLATE NOCASE AND id != ?2")?
+            .exists(params![relpath, except])?)
+    }
+
+    /// Move a ROM's files to `dir` and record it there with a new status.
+    /// Nothing is overwritten: in the trash, a name that's already there
+    /// goes in a numbered subfolder (keeping file names, so .cue sheets
+    /// still find their tracks). If the database can't be updated, the
+    /// files are moved back.
     fn relocate(&self, rom: &Rom, dir: &Path, status: &str, reason: Option<&str>) -> Result<()> {
-        fs::create_dir_all(dir)?;
-        let mut new_files = vec![];
-        for f in &rom.files {
-            let src = self.root.join(f);
-            let dst = dir.join(src.file_name().unwrap_or_default());
-            if status == "active" && dst.exists() {
+        let names: Vec<(PathBuf, std::ffi::OsString)> = rom
+            .files
+            .iter()
+            .map(|f| {
+                let src = self.root.join(f);
+                let name = src.file_name().unwrap_or_default().to_os_string();
+                (src, name)
+            })
+            .collect();
+        let free = |d: &Path| -> Result<bool> {
+            for (i, (src, name)) in names.iter().enumerate() {
+                let dst = d.join(name);
+                if dst.exists() && dst != *src {
+                    return Ok(false);
+                }
+                if i == 0 && self.path_taken(&rel(&self.root, &dst), rom.id)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        let mut target = dir.to_path_buf();
+        if !free(&target)? {
+            if status == "active" {
                 return Err(Error::Other(format!(
                     "Can't restore: {} already exists",
-                    dst.display()
+                    dir.join(&names[0].1).display()
                 )));
             }
-            if src.exists() {
-                move_file(&src, &dst)?;
+            let mut n = 2;
+            loop {
+                target = dir.join(n.to_string());
+                if free(&target)? {
+                    break;
+                }
+                n += 1;
+            }
+        }
+        fs::create_dir_all(&target)?;
+        let mut moved: Vec<(PathBuf, PathBuf)> = vec![];
+        let mut new_files = vec![];
+        let undo = |moved: &[(PathBuf, PathBuf)]| {
+            for (src, dst) in moved.iter().rev() {
+                let _ = move_file(dst, src);
+            }
+        };
+        for (src, name) in &names {
+            let dst = target.join(name);
+            if src.exists() && *src != dst {
+                if let Err(e) = move_file(src, &dst) {
+                    undo(&moved);
+                    return Err(e.into());
+                }
+                moved.push((src.clone(), dst.clone()));
             }
             new_files.push(rel(&self.root, &dst));
         }
-        self.db.execute(
+        let res = self.db.execute(
             "UPDATE roms SET status=?1, status_reason=?2, path=?3, files=?4 WHERE id=?5",
             params![
                 status,
@@ -775,7 +838,11 @@ impl Library {
                 serde_json::to_string(&new_files).unwrap(),
                 rom.id
             ],
-        )?;
+        );
+        if let Err(e) = res {
+            undo(&moved);
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -822,7 +889,7 @@ impl Library {
         // Case-only renames are fine on case-insensitive disks.
         let same_file =
             dest.to_string_lossy().to_lowercase() == src.to_string_lossy().to_lowercase();
-        if dest.exists() && !same_file {
+        if (dest.exists() && !same_file) || self.path_taken(&rel(&self.root, &dest), rom.id)? {
             return Ok(false);
         }
         fs::create_dir_all(&dir)?;
@@ -836,7 +903,7 @@ impl Library {
         let p = naming::parse(&new_stem);
         let rel_main = rel(&self.root, &dest);
         let flags: Vec<&String> = p.flags.iter().collect();
-        self.db.execute(
+        let res = self.db.execute(
             "UPDATE roms SET system=?1, path=?2, files=?3, stem=?4, title=?5, key=?6, regions=?7, languages=?8, \
              revision=?9, disc=?10, flags=?11, verified=?12 WHERE id=?13",
             params![
@@ -854,7 +921,12 @@ impl Library {
                 p.verified as i64,
                 rom.id
             ],
-        )?;
+        );
+        if let Err(e) = res {
+            // Put the file back so it matches the database.
+            let _ = move_file(&dest, &src);
+            return Err(e.into());
+        }
         // Rename cached artwork to match.
         for (kind, path) in self.media(rom.id)? {
             let ext = path
@@ -872,6 +944,83 @@ impl Library {
             }
         }
         Ok(true)
+    }
+
+    /// Find active games whose files are missing, and put back the ones whose
+    /// files ended up in the trash (an earlier version could move a file
+    /// there and then fail to record it). A file is only put back if its
+    /// checksum (or, failing that, its size) matches the game.
+    pub fn find_lost_files(&self, rep: &dyn crate::progress::Reporter) -> Result<LostFiles> {
+        let mut out = LostFiles::default();
+        let roms = self.active()?;
+        let n = roms.len();
+        let mut lost = vec![];
+        for (i, r) in roms.into_iter().enumerate() {
+            if i % 500 == 0 {
+                rep.progress(i, n, "Checking files…");
+            }
+            if rep.cancelled() {
+                return Ok(out);
+            }
+            if !self.root.join(&r.path).exists() {
+                lost.push(r);
+            }
+        }
+        let trash = self.root.join("trash");
+        for (i, r) in lost.iter().enumerate() {
+            rep.progress(i, lost.len(), &r.stem);
+            let sys_trash = trash.join(&r.system);
+            let mut dirs = vec![sys_trash.clone()];
+            if let Ok(rd) = fs::read_dir(&sys_trash) {
+                dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+            }
+            let names: Vec<std::ffi::OsString> = r
+                .files
+                .iter()
+                .map(|f| Path::new(f).file_name().unwrap_or_default().to_os_string())
+                .collect();
+            let found = dirs.iter().find(|d| {
+                let main = d.join(&names[0]);
+                if !main.exists() || !names.iter().all(|nm| d.join(nm).exists()) {
+                    return false;
+                }
+                let size_matches =
+                    || names.iter().map(|nm| path_size(&d.join(nm))).sum::<u64>() == r.total_size;
+                match &r.crc {
+                    // Disc games are checksummed by their tracks, so a sheet
+                    // file's checksum can differ: fall back to the size.
+                    Some(want) => match crate::hashing::content_crc(&main) {
+                        Ok((got, _)) if want.eq_ignore_ascii_case(&got) => true,
+                        _ => r.files.len() > 1 && size_matches(),
+                    },
+                    None => size_matches(),
+                }
+            });
+            let Some(d) = found else {
+                out.missing.push(r.stem.clone());
+                continue;
+            };
+            let mut ok = true;
+            for (f, nm) in r.files.iter().zip(&names) {
+                let dst = self.root.join(f);
+                if dst.exists() {
+                    continue;
+                }
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                if move_file(&d.join(nm), &dst).is_err() {
+                    ok = false;
+                }
+            }
+            if ok {
+                out.restored += 1;
+            } else {
+                out.missing.push(r.stem.clone());
+            }
+        }
+        rep.progress(1, 1, "Done");
+        Ok(out)
     }
 
     /// Where `relocate_rom` would put this ROM, relative to the library root.

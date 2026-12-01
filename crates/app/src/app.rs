@@ -336,6 +336,28 @@ impl RomApp {
                 }
                 self.notify(msg);
             }
+            Some(JobOutput::LostFiles(r)) => {
+                self.reload();
+                let mut msg = if r.restored > 0 {
+                    format!(
+                        "Put back {} game(s) whose files were in the Trash.",
+                        r.restored
+                    )
+                } else {
+                    "Every game's files are in place.".to_string()
+                };
+                if !r.missing.is_empty() {
+                    msg = format!(
+                        "{} {} game(s) still have missing files, e.g. {}.",
+                        if r.restored > 0 { msg.as_str() } else { "" },
+                        r.missing.len(),
+                        r.missing[0]
+                    )
+                    .trim()
+                    .to_string();
+                }
+                self.notify(msg);
+            }
             Some(JobOutput::Resolved(r)) => {
                 self.reload();
                 self.clean

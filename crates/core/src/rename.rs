@@ -317,8 +317,15 @@ fn resolve_one(lib: &Library, c: &Conflict, how: Resolution) -> Result<bool> {
     } else {
         // This ROM is the checked copy: it takes the name, the other goes.
         lib.trash(&holder, &format!("replaced by {}", c.change.new_stem))?;
-        if !lib.relocate_rom(&rom, &c.change.new_system, &c.change.new_stem)? {
-            return Err(crate::Error::Other("the name is still taken".into()));
+        let renamed = lib.relocate_rom(&rom, &c.change.new_system, &c.change.new_stem);
+        if !matches!(renamed, Ok(true)) {
+            // Don't leave it half done: bring the other copy back.
+            if let Ok(back) = lib.get(holder.id) {
+                let _ = lib.restore(&back);
+            }
+            return Err(renamed
+                .err()
+                .unwrap_or_else(|| crate::Error::Other("the name is still taken".into())));
         }
         lib.merge_details(rom.id, &holder)?;
     }
