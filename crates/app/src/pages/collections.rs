@@ -32,6 +32,22 @@ pub struct CollectionsPage {
     pub dest: Option<PathBuf>,
     confirm_delete: bool,
     error: Option<String>,
+    tab: CardTab,
+}
+
+/// The SD card editor's tabs.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum CardTab {
+    #[default]
+    Device,
+    Games,
+    Copy,
+}
+
+/// One group of controls on a tab.
+fn group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    add(ui);
+    ui.add_space(8.0);
 }
 
 impl CollectionsPage {
@@ -132,6 +148,16 @@ impl RomApp {
                 if changed {
                     self.cards.touch(now);
                 }
+                if self.cards.tab == CardTab::Copy {
+                    card(ui, |ui| {
+                        section(ui, "Copy to the SD card");
+                        self.card_copy(ui, &root);
+                    });
+                    ui.add_space(8.0);
+                    if self.card_extras(ui) {
+                        self.cards.touch(now);
+                    }
+                }
             });
         });
         self.delete_dialog(ui);
@@ -213,6 +239,10 @@ impl RomApp {
     fn card_editor(&mut self, ui: &mut Ui) -> bool {
         let stats = self.data.stats.clone();
         let mine = self.settings.my_devices.clone();
+        let tab = self.cards.tab;
+        let mut new_tab = tab;
+        let n_games = self.cards.preview.as_ref().map(|p| p.roms.len());
+        let show = |t: CardTab| t == tab;
         let col = self.cards.current.as_mut().unwrap();
         let mut changed = false;
         ui.add_space(6.0);
@@ -234,335 +264,388 @@ impl RomApp {
         if let Some(e) = &self.cards.error {
             ui.colored_label(widgets::err_color(ui), e);
         }
-
-        card(ui, |ui| {
-            section(ui, "Device");
-            ui.label(
-                RichText::new(
-                    "Choose the handheld this card is for, and games it can't run are left \
-                     out. You can switch later: the games stay and the folders change to suit.",
-                )
-                .weak(),
-            );
-            let mut dev = col.device.clone();
-            if widgets::device_picker(
-                ui,
-                "card-device",
-                &mut dev,
-                &mine,
-                "Any device (don't check)",
-            ) {
-                col.set_device(dev.as_deref());
-                changed = true;
-            }
-            if let Some(d) = col.device() {
-                ui.label(RichText::new(format!("{} · {}", d.chip().name, d.chip().summary)).weak());
-                ui.horizontal(|ui| {
-                    ui.label("Games to include:");
-                    egui::ComboBox::from_id_salt("card-rule")
-                        .selected_text(col.card_rule.label())
-                        .show_ui(ui, |ui| {
-                            for r in CardRule::ALL {
-                                changed |= ui
-                                    .selectable_value(&mut col.card_rule, r, r.label())
-                                    .changed();
-                            }
-                        });
-                });
-            }
-            section(ui, "Firmware (folder layout)");
-            let layouts: Vec<&profiles::Profile> = match col.device() {
-                Some(d) => d
-                    .firmwares
-                    .iter()
-                    .filter_map(|f| profiles::get(f))
-                    .collect(),
-                None => profiles::PROFILES.iter().collect(),
-            };
-            for p in layouts {
-                let resp = ui.radio(col.profile == p.id, RichText::new(p.label).strong());
-                ui.label(RichText::new(format!("      {}", p.devices)).weak());
-                if resp.clicked() && col.profile != p.id {
-                    col.profile = p.id.to_string();
-                    changed = true;
-                }
-            }
-        });
-
-        ui.add_space(8.0);
-        card(ui, |ui| {
-            section(ui, "Card size");
-            let mut limited = col.max_size.is_some();
-            if ui
-                .checkbox(&mut limited, "Fit everything on a card of this size")
-                .changed()
-            {
-                col.max_size = limited.then(|| usable(64));
-                changed = true;
-            }
-            if let Some(max) = col.max_size {
-                ui.horizontal_wrapped(|ui| {
-                    for gb in CARD_SIZES {
-                        let label = if *gb >= 1000 {
-                            "1 TB".to_string()
-                        } else {
-                            format!("{gb} GB")
-                        };
-                        if ui.selectable_label(max == usable(*gb), label).clicked() {
-                            col.max_size = Some(usable(*gb));
-                            changed = true;
-                        }
-                    }
-                    ui.label("or");
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.cards.custom_size)
-                            .hint_text("e.g. 100G")
-                            .desired_width(70.0),
-                    );
-                    if resp.lost_focus() {
-                        if let Some(b) = tabularium_core::parse_size(&self.cards.custom_size) {
-                            col.max_size = Some(b);
-                            changed = true;
-                        }
-                    }
-                });
-                ui.label(RichText::new(format!(
-                    "Uses up to {}. If not everything fits, games are spread evenly across systems.",
-                    human_size(max)
-                )).weak());
-                ui.label("Fit these first (one per line, * wildcards):");
-                let mut text = col.priority_titles.join("\n");
-                if ui
-                    .add(
-                        egui::TextEdit::multiline(&mut text)
-                            .desired_rows(2)
-                            .hint_text("e.g. *Zelda*")
-                            .desired_width(f32::INFINITY),
-                    )
-                    .changed()
-                {
-                    col.priority_titles = text.split('\n').map(String::from).collect();
-                    if text.is_empty() {
-                        col.priority_titles.clear();
-                    }
-                    changed = true;
-                }
-            }
-        });
-
-        ui.add_space(8.0);
-        card(ui, |ui| {
-            section(ui, "Hand-picked games");
-            ui.label(
-                RichText::new(
-                    "Always on this card. Search below, or select games in the Library and use \
-                     'Add to SD card'.",
-                )
-                .weak(),
-            );
-            let roms = &self.data.roms;
-            let mut remove = None;
-            for (i, id) in col.picked.iter().enumerate() {
-                let Some(r) = roms.iter().find(|r| r.id == *id) else {
-                    continue;
-                };
-                ui.horizontal(|ui| {
-                    if ui
-                        .small_button("×")
-                        .on_hover_text("Take off this card")
-                        .clicked()
-                    {
-                        remove = Some(i);
-                    }
-                    ui.label(r.display_name());
-                    ui.label(RichText::new(systems::name_of(&r.system)).weak());
-                });
-            }
-            if let Some(i) = remove {
-                col.picked.remove(i);
-                changed = true;
-            }
-            let key = egui::Id::unique("pick-search");
-            let mut q: String = ui.data_mut(|d| d.get_temp(key)).unwrap_or_default();
-            ui.add(
-                egui::TextEdit::singleline(&mut q)
-                    .hint_text("🔍 find a game to add…")
-                    .desired_width(280.0),
-            );
-            let ql = q.trim().to_lowercase();
-            if ql.len() >= 2 {
-                let hits: Vec<&tabularium_core::library::Rom> = roms
-                    .iter()
-                    .filter(|r| !col.picked.contains(&r.id))
-                    .filter(|r| {
-                        r.stem.to_lowercase().contains(&ql)
-                            || r.alt_name
-                                .as_ref()
-                                .is_some_and(|a| a.to_lowercase().contains(&ql))
-                    })
-                    .take(12)
-                    .collect();
-                if hits.is_empty() {
-                    ui.label(RichText::new("No matches").weak());
-                }
-                for r in hits {
-                    ui.horizontal(|ui| {
-                        if ui.small_button("+").clicked() {
-                            col.picked.push(r.id);
-                            changed = true;
-                        }
-                        ui.label(r.display_name());
-                        ui.label(RichText::new(systems::name_of(&r.system)).weak());
-                    });
-                }
-            }
-            ui.data_mut(|d| d.insert_temp(key, q));
-        });
-
-        ui.add_space(8.0);
-        card(ui, |ui| {
-            changed |= ui
-                .checkbox(
-                    &mut col.use_rules,
-                    RichText::new("Also add games by rules")
-                        .strong()
-                        .size(crate::themes::fs(15.0)),
-                )
-                .on_hover_text(
-                    "Untick for a card that holds only your hand-picked games (a mixtape).",
-                )
-                .changed();
-            if !col.use_rules {
-                return;
-            }
-            section(ui, "Systems");
-            changed |= systems_picker(ui, "card-systems", &mut col.systems, &stats);
-            if let Some(d) = col.device() {
-                // Which of the chosen systems the device can't run, or runs in part.
-                let chosen: Vec<&str> = stats
-                    .iter()
-                    .filter(|(id, st)| {
-                        st.count > 0 && (col.systems.is_empty() || col.systems.contains(id))
-                    })
-                    .map(|(id, _)| id.as_str())
-                    .collect();
-                let names = |want: compat::Support| {
-                    chosen
-                        .iter()
-                        .filter(|s| compat::support(d.chip, s) == want)
-                        .map(|s| systems::name_of(s))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                let none = names(compat::Support::None);
-                if !none.is_empty() && col.card_rule != CardRule::Ignore {
-                    ui.colored_label(
-                        widgets::warn_color(ui),
-                        format!("Left out, the {} can't run them: {none}", d.name),
-                    );
-                }
-                let some = names(compat::Support::Partial);
-                if !some.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "Runs some games only: {some}. Ratings decide which (Library or Clean up)."
-                        ))
-                        .weak(),
-                    );
-                }
-            }
-            changed |= filter_editor(
-                ui,
-                "card",
-                &mut col.filters,
-                &self.data.genres,
-                &self.data.tags,
-            );
-            section(ui, "Random pick");
-            let mut random = col.random_count.is_some();
+        ui.add_space(6.0);
+        {
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut random, "Pick").changed() {
-                    col.random_count = random.then_some(20);
-                    changed = true;
-                }
-                if let Some(n) = col.random_count.as_mut() {
-                    changed |= ui.add(egui::DragValue::new(n).range(1..=10000)).changed();
-                }
-                ui.label("random games from those the rules match");
-                if col.random_count.is_some() && ui.button("🎲 Reshuffle").clicked() {
-                    col.random_seed = col
-                        .random_seed
-                        .wrapping_mul(6364136223846793005)
-                        .wrapping_add(1442695040888963407);
-                    changed = true;
+                let games = match n_games {
+                    Some(n) => format!("Games  ({n})"),
+                    None => "Games".into(),
+                };
+                for (t, label) in [
+                    (CardTab::Device, "Device".to_string()),
+                    (CardTab::Games, games),
+                    (CardTab::Copy, "Copy to card".to_string()),
+                ] {
+                    let r = ui.add_sized(
+                        [140.0, 30.0],
+                        egui::Button::selectable(
+                            new_tab == t,
+                            RichText::new(label).size(crate::themes::fs(15.0)),
+                        ),
+                    );
+                    if r.clicked() {
+                        new_tab = t;
+                    }
                 }
             });
-            if col.random_count.is_some() {
-                ui.label(
+            ui.separator();
+            ui.add_space(4.0);
+        }
+
+        if show(CardTab::Device) {
+            group(ui, |ui| {
+                card(ui, |ui| {
+                    section(ui, "Device");
+                    ui.label(
                     RichText::new(
-                        "Tip: with 'Only games I haven't played' ticked above, each copy can bring \
-                         fresh games. Games you play drop off the next time 'Remove games I've taken \
-                         out' runs; your saves stay on the card.",
+                        "Choose the handheld this card is for, and games it can't run are left \
+                         out. You can switch later: the games stay and the folders change to suit.",
                     )
                     .weak(),
                 );
-            }
-        });
-
-        ui.add_space(8.0);
-        card(ui, |ui| {
-            section(ui, "Artwork and extras");
-            ui.horizontal(|ui| {
-                ui.label("Image to show:");
-                let current = col.art_kind.clone().unwrap_or_else(|| "boxart".into());
-                egui::ComboBox::from_id_salt("art-kind")
-                    .selected_text(art_kind_label(&current))
-                    .show_ui(ui, |ui| {
-                        for k in ART_KINDS {
-                            if ui
-                                .selectable_label(current == *k, art_kind_label(k))
-                                .clicked()
-                            {
-                                col.art_kind = Some(k.to_string());
-                                changed = true;
-                            }
-                        }
-                    });
-            });
-            changed |= ui
-                .checkbox(
-                    &mut col.multidisc_m3u,
-                    "Combine multi-disc games into one entry (.m3u)",
-                )
-                .changed();
-            let profile = profiles::get(&col.profile).unwrap_or(&profiles::PROFILES[0]);
-            egui::CollapsingHeader::new("Folder names on the card").show(ui, |ui| {
-                ui.label(RichText::new(
-                    "Firmware updates sometimes rename folders. Type a name to override the default.",
-                ).weak());
-                egui::Grid::new("folders").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                    for s in systems::SYSTEMS.iter().filter(|s| stats.get(s.id).is_some_and(|st| st.count > 0)) {
-                        ui.label(s.display_name());
-                        let default = profile.system_folder(s, &BTreeMap::new());
-                        let mut v = col.folder_overrides.get(s.id).cloned().unwrap_or_default();
-                        if ui.add(egui::TextEdit::singleline(&mut v).hint_text(default).desired_width(220.0)).changed() {
-                            if v.trim().is_empty() {
-                                col.folder_overrides.remove(s.id);
-                            } else {
-                                col.folder_overrides.insert(s.id.to_string(), v);
-                            }
+                    let mut dev = col.device.clone();
+                    if widgets::device_picker(
+                        ui,
+                        "card-device",
+                        &mut dev,
+                        &mine,
+                        "Any device (don't check)",
+                    ) {
+                        col.set_device(dev.as_deref());
+                        changed = true;
+                    }
+                    if let Some(d) = col.device() {
+                        ui.label(
+                            RichText::new(format!("{} · {}", d.chip().name, d.chip().summary))
+                                .weak(),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("Games to include:");
+                            egui::ComboBox::from_id_salt("card-rule")
+                                .selected_text(col.card_rule.label())
+                                .show_ui(ui, |ui| {
+                                    for r in CardRule::ALL {
+                                        changed |= ui
+                                            .selectable_value(&mut col.card_rule, r, r.label())
+                                            .changed();
+                                    }
+                                });
+                        });
+                    }
+                    section(ui, "Firmware (folder layout)");
+                    let layouts: Vec<&profiles::Profile> = match col.device() {
+                        Some(d) => d
+                            .firmwares
+                            .iter()
+                            .filter_map(|f| profiles::get(f))
+                            .collect(),
+                        None => profiles::PROFILES.iter().collect(),
+                    };
+                    for p in layouts {
+                        let resp = ui.radio(col.profile == p.id, RichText::new(p.label).strong());
+                        ui.label(RichText::new(format!("      {}", p.devices)).weak());
+                        if resp.clicked() && col.profile != p.id {
+                            col.profile = p.id.to_string();
                             changed = true;
                         }
-                        ui.end_row();
                     }
                 });
             });
-        });
+        }
+        if show(CardTab::Device) {
+            group(ui, |ui| {
+                card(ui, |ui| {
+                    section(ui, "Card size");
+                    let mut limited = col.max_size.is_some();
+                    if ui
+                        .checkbox(&mut limited, "Fit everything on a card of this size")
+                        .changed()
+                    {
+                        col.max_size = limited.then(|| usable(64));
+                        changed = true;
+                    }
+                    if let Some(max) = col.max_size {
+                        ui.horizontal_wrapped(|ui| {
+                            for gb in CARD_SIZES {
+                                let label = if *gb >= 1000 {
+                                    "1 TB".to_string()
+                                } else {
+                                    format!("{gb} GB")
+                                };
+                                if ui.selectable_label(max == usable(*gb), label).clicked() {
+                                    col.max_size = Some(usable(*gb));
+                                    changed = true;
+                                }
+                            }
+                            ui.label("or");
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(&mut self.cards.custom_size)
+                                    .hint_text("e.g. 100G")
+                                    .desired_width(70.0),
+                            );
+                            if resp.lost_focus() {
+                                if let Some(b) =
+                                    tabularium_core::parse_size(&self.cards.custom_size)
+                                {
+                                    col.max_size = Some(b);
+                                    changed = true;
+                                }
+                            }
+                        });
+                        ui.label(RichText::new(format!(
+                        "Uses up to {}. If not everything fits, games are spread evenly across systems.",
+                        human_size(max)
+                    )).weak());
+                        ui.label("Fit these first (one per line, * wildcards):");
+                        let mut text = col.priority_titles.join("\n");
+                        if ui
+                            .add(
+                                egui::TextEdit::multiline(&mut text)
+                                    .desired_rows(2)
+                                    .hint_text("e.g. *Zelda*")
+                                    .desired_width(f32::INFINITY),
+                            )
+                            .changed()
+                        {
+                            col.priority_titles = text.split('\n').map(String::from).collect();
+                            if text.is_empty() {
+                                col.priority_titles.clear();
+                            }
+                            changed = true;
+                        }
+                    }
+                });
+            });
+        }
+        if show(CardTab::Games) {
+            group(ui, |ui| {
+                card(ui, |ui| {
+                    section(ui, "Hand-picked games");
+                    ui.label(
+                    RichText::new(
+                        "Always on this card. Search below, or select games in the Library and use \
+                         'Add to SD card'.",
+                    )
+                    .weak(),
+                );
+                    let roms = &self.data.roms;
+                    let mut remove = None;
+                    for (i, id) in col.picked.iter().enumerate() {
+                        let Some(r) = roms.iter().find(|r| r.id == *id) else {
+                            continue;
+                        };
+                        ui.horizontal(|ui| {
+                            if ui
+                                .small_button("×")
+                                .on_hover_text("Take off this card")
+                                .clicked()
+                            {
+                                remove = Some(i);
+                            }
+                            ui.label(r.display_name());
+                            ui.label(RichText::new(systems::name_of(&r.system)).weak());
+                        });
+                    }
+                    if let Some(i) = remove {
+                        col.picked.remove(i);
+                        changed = true;
+                    }
+                    let key = egui::Id::unique("pick-search");
+                    let mut q: String = ui.data_mut(|d| d.get_temp(key)).unwrap_or_default();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut q)
+                            .hint_text("🔍 find a game to add…")
+                            .desired_width(280.0),
+                    );
+                    let ql = q.trim().to_lowercase();
+                    if ql.len() >= 2 {
+                        let hits: Vec<&tabularium_core::library::Rom> = roms
+                            .iter()
+                            .filter(|r| !col.picked.contains(&r.id))
+                            .filter(|r| {
+                                r.stem.to_lowercase().contains(&ql)
+                                    || r.alt_name
+                                        .as_ref()
+                                        .is_some_and(|a| a.to_lowercase().contains(&ql))
+                            })
+                            .take(12)
+                            .collect();
+                        if hits.is_empty() {
+                            ui.label(RichText::new("No matches").weak());
+                        }
+                        for r in hits {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("+").clicked() {
+                                    col.picked.push(r.id);
+                                    changed = true;
+                                }
+                                ui.label(r.display_name());
+                                ui.label(RichText::new(systems::name_of(&r.system)).weak());
+                            });
+                        }
+                    }
+                    ui.data_mut(|d| d.insert_temp(key, q));
+                });
+            });
+        }
+        if show(CardTab::Games) {
+            group(ui, |ui| {
+                card(ui, |ui| {
+                    changed |= ui
+                        .checkbox(
+                            &mut col.use_rules,
+                            RichText::new("Also add games by rules")
+                                .strong()
+                                .size(crate::themes::fs(15.0)),
+                        )
+                        .on_hover_text(
+                            "Untick for a card that holds only your hand-picked games (a mixtape).",
+                        )
+                        .changed();
+                    if !col.use_rules {
+                        return;
+                    }
+                    section(ui, "Systems");
+                    changed |= systems_picker(ui, "card-systems", &mut col.systems, &stats);
+                    if let Some(d) = col.device() {
+                        // Which of the chosen systems the device can't run, or runs in part.
+                        let chosen: Vec<&str> = stats
+                            .iter()
+                            .filter(|(id, st)| {
+                                st.count > 0 && (col.systems.is_empty() || col.systems.contains(id))
+                            })
+                            .map(|(id, _)| id.as_str())
+                            .collect();
+                        let names = |want: compat::Support| {
+                            chosen
+                                .iter()
+                                .filter(|s| compat::support(d.chip, s) == want)
+                                .map(|s| systems::name_of(s))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
+                        let none = names(compat::Support::None);
+                        if !none.is_empty() && col.card_rule != CardRule::Ignore {
+                            ui.colored_label(
+                                widgets::warn_color(ui),
+                                format!("Left out, the {} can't run them: {none}", d.name),
+                            );
+                        }
+                        let some = names(compat::Support::Partial);
+                        if !some.is_empty() {
+                            ui.label(
+                            RichText::new(format!(
+                                "Runs some games only: {some}. Ratings decide which (Library or Clean up)."
+                            ))
+                            .weak(),
+                        );
+                        }
+                    }
+                    changed |= filter_editor(
+                        ui,
+                        "card",
+                        &mut col.filters,
+                        &self.data.genres,
+                        &self.data.tags,
+                    );
+                    section(ui, "Random pick");
+                    let mut random = col.random_count.is_some();
+                    ui.horizontal(|ui| {
+                        if ui.checkbox(&mut random, "Pick").changed() {
+                            col.random_count = random.then_some(20);
+                            changed = true;
+                        }
+                        if let Some(n) = col.random_count.as_mut() {
+                            changed |= ui.add(egui::DragValue::new(n).range(1..=10000)).changed();
+                        }
+                        ui.label("random games from those the rules match");
+                        if col.random_count.is_some() && ui.button("🎲 Reshuffle").clicked() {
+                            col.random_seed = col
+                                .random_seed
+                                .wrapping_mul(6364136223846793005)
+                                .wrapping_add(1442695040888963407);
+                            changed = true;
+                        }
+                    });
+                    if col.random_count.is_some() {
+                        ui.label(
+                        RichText::new(
+                            "Tip: with 'Only games I haven't played' ticked above, each copy can bring \
+                             fresh games. Games you play drop off the next time 'Remove games I've taken \
+                             out' runs; your saves stay on the card.",
+                        )
+                        .weak(),
+                    );
+                    }
+                });
+            });
+        }
         ui.add_space(20.0);
+        self.cards.tab = new_tab;
         changed
     }
 
-    fn card_preview(&mut self, ui: &mut Ui, root: &std::path::Path) {
+    /// Artwork and extras, on the Copy tab under the copy controls.
+    fn card_extras(&mut self, ui: &mut Ui) -> bool {
+        let stats = self.data.stats.clone();
+        let Some(col) = self.cards.current.as_mut() else {
+            return false;
+        };
+        let mut changed = false;
+        group(ui, |ui| {
+            card(ui, |ui| {
+                section(ui, "Artwork and extras");
+                ui.horizontal(|ui| {
+                    ui.label("Image to show:");
+                    let current = col.art_kind.clone().unwrap_or_else(|| "boxart".into());
+                    egui::ComboBox::from_id_salt("art-kind")
+                        .selected_text(art_kind_label(&current))
+                        .show_ui(ui, |ui| {
+                            for k in ART_KINDS {
+                                if ui
+                                    .selectable_label(current == *k, art_kind_label(k))
+                                    .clicked()
+                                {
+                                    col.art_kind = Some(k.to_string());
+                                    changed = true;
+                                }
+                            }
+                        });
+                });
+                changed |= ui
+                    .checkbox(
+                        &mut col.multidisc_m3u,
+                        "Combine multi-disc games into one entry (.m3u)",
+                    )
+                    .changed();
+                let profile = profiles::get(&col.profile).unwrap_or(&profiles::PROFILES[0]);
+                egui::CollapsingHeader::new("Folder names on the card").show(ui, |ui| {
+                    ui.label(RichText::new(
+                        "Firmware updates sometimes rename folders. Type a name to override the default.",
+                    ).weak());
+                    egui::Grid::new("folders").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                        for s in systems::SYSTEMS.iter().filter(|s| stats.get(s.id).is_some_and(|st| st.count > 0)) {
+                            ui.label(s.display_name());
+                            let default = profile.system_folder(s, &BTreeMap::new());
+                            let mut v = col.folder_overrides.get(s.id).cloned().unwrap_or_default();
+                            if ui.add(egui::TextEdit::singleline(&mut v).hint_text(default).desired_width(220.0)).changed() {
+                                if v.trim().is_empty() {
+                                    col.folder_overrides.remove(s.id);
+                                } else {
+                                    col.folder_overrides.insert(s.id.to_string(), v);
+                                }
+                                changed = true;
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            });
+        });
+        changed
+    }
+
+    fn card_preview(&mut self, ui: &mut Ui, _root: &std::path::Path) {
         let Some(col) = self.cards.current.clone() else {
             return;
         };
@@ -694,14 +777,15 @@ impl RomApp {
             }
             self.cards.mark_dirty();
         }
+    }
 
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new("Copy to SD card")
-                .strong()
-                .size(crate::themes::fs(16.0)),
-        );
-        ui.label(RichText::new(profile.label).weak());
+    /// Where to copy the card, the options, and the result of the last copy.
+    pub(crate) fn card_copy(&mut self, ui: &mut Ui, root: &std::path::Path) {
+        let Some(col) = self.cards.current.clone() else {
+            return;
+        };
+        let profile = col.profile();
+        ui.label(RichText::new(format!("Layout: {}", profile.label)).weak());
         let dest_text = self
             .cards
             .dest
