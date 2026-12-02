@@ -297,12 +297,12 @@ impl RomApp {
                 card(ui, |ui| {
                     section(ui, "Device");
                     ui.label(
-                    RichText::new(
-                        "Choose the handheld this card is for, and games it can't run are left \
-                         out. You can switch later: the games stay and the folders change to suit.",
-                    )
-                    .weak(),
-                );
+                        RichText::new(
+                            "Games it can't run are left out. Switching later keeps the games and \
+                         changes the folders to suit.",
+                        )
+                        .weak(),
+                    );
                     let mut dev = col.device.clone();
                     if widgets::device_picker(
                         ui,
@@ -422,12 +422,9 @@ impl RomApp {
                 card(ui, |ui| {
                     section(ui, "Hand-picked games");
                     ui.label(
-                    RichText::new(
-                        "Always on this card. Search below, or select games in the Library and use \
-                         'Add to SD card'.",
-                    )
-                    .weak(),
-                );
+                        RichText::new("Always on this card. Add them here or from the Library.")
+                            .weak(),
+                    );
                     let roms = &self.data.roms;
                     let mut remove = None;
                     for (i, id) in col.picked.iter().enumerate() {
@@ -535,7 +532,7 @@ impl RomApp {
                         if !some.is_empty() {
                             ui.label(
                             RichText::new(format!(
-                                "Runs some games only: {some}. Ratings decide which (Library or Clean up)."
+                                "Runs some games only: {some}. Ratings decide which (Library or Tidy up)."
                             ))
                             .weak(),
                         );
@@ -794,26 +791,18 @@ impl RomApp {
             .unwrap_or_else(|| "No card chosen".into());
         ui.add(egui::Label::new(RichText::new(&dest_text).weak()).truncate())
             .on_hover_text(&dest_text);
-        if ui
-            .button("Choose card…")
-            .on_hover_text("Pick the top folder of the SD card (or any folder)")
-            .clicked()
-        {
-            let mut dlg = rfd::FileDialog::new().set_title("SD card (its top folder)");
-            if let Some(d) = self
-                .cards
-                .dest
-                .as_ref()
-                .or(self.settings.last_card_folder.as_ref())
-            {
-                dlg = dlg.set_directory(d);
-            }
-            if let Some(d) = dlg.pick_folder() {
-                self.settings.last_card_folder = Some(d.clone());
-                self.cards.dest = Some(d);
-            }
-        }
-        if let Some(p) = widgets::path_entry(ui, "card-dest", "Use") {
+        let start = self
+            .cards
+            .dest
+            .clone()
+            .or(self.settings.last_card_folder.clone());
+        if let Some(p) = widgets::folder_field(
+            ui,
+            "card-dest",
+            start.as_deref(),
+            "SD card (its top folder)",
+            "Use",
+        ) {
             self.settings.last_card_folder = Some(p.clone());
             self.cards.dest = Some(p);
         }

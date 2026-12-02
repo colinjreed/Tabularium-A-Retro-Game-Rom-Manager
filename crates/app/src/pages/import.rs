@@ -36,8 +36,7 @@ impl RomApp {
         page_title(
             ui,
             "Import ROMs",
-            "Add folders of ROMs. Each file's system is worked out from its extension, zip contents, \
-             folder names or file header, and it's filed into the library.",
+            "Each file's system is worked out and it's filed into the library.",
         );
         if let Some(svc) = self
             .lib
@@ -48,133 +47,152 @@ impl RomApp {
                 ui.colored_label(
                     widgets::warn_color(ui),
                     RichText::new(format!("Your library is in {svc}")).strong(),
-                );
-                ui.label(
+                )
+                .on_hover_text(
                     "Syncing services can damage the library's database while Tabularium has it \
-                     open, and every ROM you import gets uploaded. For the best results, quit \
-                     Tabularium, move the library folder somewhere ordinary (for example your \
-                     home folder) in Finder, then use Settings → Open another library… to open \
-                     it from there.",
+                     open, and every ROM you import gets uploaded. Quit Tabularium, move the \
+                     library folder somewhere ordinary (for example your home folder), then use \
+                     Settings > Library to open it from there.",
                 );
             });
             ui.add_space(10.0);
         }
-        card(ui, |ui| {
-            section(ui, "Folders and files to import");
-            let mut remove = None;
-            for (i, p) in self.import.sources.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    if ui.small_button("×").clicked() {
-                        remove = Some(i);
-                    }
-                    ui.label(p.display().to_string());
-                });
-            }
-            if let Some(i) = remove {
-                self.import.sources.remove(i);
-            }
-            if self.import.sources.is_empty() {
-                ui.label(RichText::new("Nothing added yet.").weak());
-            }
-            if let Some(svc) = self
-                .import
-                .sources
-                .iter()
-                .find_map(|p| tabularium_core::detect::cloud_folder(p))
-            {
-                ui.colored_label(
-                    widgets::warn_color(ui),
-                    format!(
-                        "This is in {svc}. Files that are only stored online are downloaded one by \
-                         one as they're imported, which can be very slow. Right-click the folder in \
-                         Finder and choose Download Now (or Keep Downloaded) first."
-                    ),
-                );
-            }
-            ui.horizontal(|ui| {
-                if ui.button("Add folder…").clicked() {
-                    if let Some(ps) = rfd::FileDialog::new().pick_folders() {
-                        self.import.sources.extend(ps);
-                    }
-                }
-                if ui.button("Add files…").clicked() {
-                    if let Some(ps) = rfd::FileDialog::new().pick_files() {
-                        self.import.sources.extend(ps);
-                    }
-                }
-            });
-            if let Some(p) = widgets::path_entry(ui, "import-src", "Add") {
-                self.import.sources.push(p);
-            }
-            ui.label(
-                RichText::new("Tip: you can also drag folders onto this window.")
-                    .weak()
-                    .small(),
-            );
 
-            section(ui, "Options");
-            ui.radio_value(
-                &mut self.import.move_files,
-                false,
-                "Copy into the library (originals stay where they are)",
-            );
-            ui.radio_value(
-                &mut self.import.move_files,
-                true,
-                "Move into the library (saves space)",
-            );
-            ui.horizontal(|ui| {
-                ui.label("System:");
-                egui::ComboBox::from_id_salt("forced-system")
-                    .selected_text(self.import.forced.and_then(systems::get).map(|s| s.display_name()).unwrap_or("Detect automatically"))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.import.forced, None, "Detect automatically");
-                        for s in systems::SYSTEMS {
-                            ui.selectable_value(&mut self.import.forced, Some(s.id), s.display_name());
+        // The drop area: the main way in.
+        let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+        let accent = ui.visuals().selection.bg_fill;
+        let stroke = if hovering {
+            egui::Stroke::new(2.0, accent)
+        } else {
+            ui.visuals().widgets.noninteractive.bg_stroke
+        };
+        egui::Frame::group(ui.style())
+            .stroke(stroke)
+            .fill(if hovering {
+                accent.gamma_multiply(0.12)
+            } else {
+                crate::themes::card_fill().unwrap_or_default()
+            })
+            .corner_radius(8.0)
+            .inner_margin(egui::Margin::symmetric(20, 40))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(if hovering {
+                            "Let go to add them"
+                        } else {
+                            "Drop folders or files here"
+                        })
+                        .size(crate::themes::fs(18.0))
+                        .strong(),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        // Centre the two buttons.
+                        let w = 250.0;
+                        ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+                        if ui.button("Choose folders…").clicked() {
+                            if let Some(ps) = rfd::FileDialog::new().pick_folders() {
+                                self.import.sources.extend(ps);
+                            }
                         }
-                    })
-                    .response
-                    .on_hover_text("Force every file to one system, for folders of .bin/.iso files that can't be detected.");
+                        if ui.button("Choose files…").clicked() {
+                            if let Some(ps) = rfd::FileDialog::new().pick_files() {
+                                self.import.sources.extend(ps);
+                            }
+                        }
+                    });
+                });
             });
-            ui.checkbox(
-                &mut self.import.keep_unknown,
-                "Copy files I can't identify into the library's 'unsorted' folder",
-            );
-            ui.checkbox(
-                &mut self.import.official_names,
-                "Rename to official names (looked up by each file's checksum)",
-            )
-            .on_hover_text(
-                "Uses the No-Intro lists for cartridge systems, e.g. '003 sonic.md' becomes \
-                 'Sonic The Hedgehog (USA, Europe).md'. Also catches games filed under the wrong \
-                 system, like Game Gear games saved as .sms.",
-            );
-            ui.checkbox(
-                &mut self.import.strip_numbers,
-                "Remove numbering like '003 - ' from the start of names",
-            )
-            .on_hover_text(
-                "Only when most files in a folder are numbered, so titles like '1942' are kept.",
-            );
+        egui::CollapsingHeader::new(RichText::new("Type a path instead").weak())
+            .id_salt("import-type-path")
+            .show(ui, |ui| {
+                if let Some(p) =
+                    widgets::folder_field(ui, "import-src", None, "Folder to import", "Add")
+                {
+                    self.import.sources.push(p);
+                }
+            });
 
+        if !self.import.sources.is_empty() {
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let can = !self.import.sources.is_empty() && !self.busy();
-                if ui
-                    .add_enabled(can, egui::Button::new("Preview"))
-                    .on_hover_text("See what would happen, without copying")
-                    .clicked()
-                {
-                    self.start_import(ui.ctx(), true);
+            card(ui, |ui| {
+                section(ui, "To import");
+                let mut remove = None;
+                for (i, p) in self.import.sources.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("×").on_hover_text("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                        ui.label(p.display().to_string());
+                    });
                 }
-                if ui
-                    .add_enabled(can, egui::Button::new(RichText::new("Import").strong()))
-                    .clicked()
-                {
-                    self.start_import(ui.ctx(), false);
+                if let Some(i) = remove {
+                    self.import.sources.remove(i);
                 }
+                if let Some(svc) = self
+                    .import
+                    .sources
+                    .iter()
+                    .find_map(|p| tabularium_core::detect::cloud_folder(p))
+                {
+                    ui.colored_label(
+                        widgets::warn_color(ui),
+                        format!("This is in {svc}: files stored only online download one by one, which is slow."),
+                    )
+                    .on_hover_text("Right-click the folder in Finder and choose Download Now (or Keep Downloaded) first.");
+                }
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut self.import.move_files, false, "Copy into the library")
+                        .on_hover_text("The originals stay where they are.");
+                    ui.radio_value(&mut self.import.move_files, true, "Move into the library")
+                        .on_hover_text("Saves space: the source folder is emptied; games the library already has go to its Trash.");
+                });
+                egui::CollapsingHeader::new("Options")
+                    .id_salt("import-options")
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("System:");
+                            egui::ComboBox::from_id_salt("forced-system")
+                                .selected_text(self.import.forced.and_then(systems::get).map(|s| s.display_name()).unwrap_or("Detect automatically"))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.import.forced, None, "Detect automatically");
+                                    for s in systems::SYSTEMS {
+                                        ui.selectable_value(&mut self.import.forced, Some(s.id), s.display_name());
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Force every file to one system, for folders of .bin/.iso files that can't be detected.");
+                        });
+                        ui.checkbox(&mut self.import.official_names, "Rename to official names")
+                            .on_hover_text("Looked up by each file's checksum in the No-Intro lists; also catches games filed under the wrong system.");
+                        ui.checkbox(&mut self.import.strip_numbers, "Remove numbering like '003 - '")
+                            .on_hover_text("Only when most files in a folder are numbered, so titles like '1942' are kept.");
+                        ui.checkbox(&mut self.import.keep_unknown, "Keep files I can't identify (in 'unsorted')");
+                    });
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let can = !self.busy();
+                    if ui
+                        .add_enabled(can, egui::Button::new(RichText::new("Import").strong()))
+                        .clicked()
+                    {
+                        self.start_import(ui.ctx(), false);
+                    }
+                    if ui
+                        .add_enabled(can, egui::Button::new("Preview"))
+                        .on_hover_text("See what would happen, without copying")
+                        .clicked()
+                    {
+                        self.start_import(ui.ctx(), true);
+                    }
+                });
             });
-        });
+        }
 
         if let Some((rep, dry)) = &self.import.result {
             ui.add_space(10.0);
