@@ -187,7 +187,185 @@ pub fn filter_editor(
 ) -> bool {
     let mut changed = false;
 
-    section(ui, "Genres, tags and played");
+    // Unwanted releases: a preset, with the individual kinds only under Custom.
+    section(ui, "Unwanted releases");
+    let junk: Vec<String> = DEFAULT_JUNK.iter().map(|s| s.to_string()).collect();
+    let is_junk = {
+        let mut a = spec.exclude_flags.clone();
+        let mut b = junk.clone();
+        a.sort();
+        b.sort();
+        a == b
+    };
+    let custom_id = ui.make_persistent_id((id, "custom-flags"));
+    let mut custom: bool = ui.data_mut(|d| d.get_temp(custom_id)).unwrap_or(false)
+        || (!spec.exclude_flags.is_empty() && !is_junk);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .radio(!custom && spec.exclude_flags.is_empty(), "Keep everything")
+            .clicked()
+        {
+            spec.exclude_flags.clear();
+            custom = false;
+            changed = true;
+        }
+        if ui
+            .radio(!custom && is_junk, "Leave out junk (recommended)")
+            .on_hover_text(
+                "Betas, prototypes, demos, samples, BIOS files, bad dumps, pirate copies…",
+            )
+            .clicked()
+        {
+            spec.exclude_flags = junk.clone();
+            custom = false;
+            changed = true;
+        }
+        if ui.radio(custom, "Custom…").clicked() {
+            custom = true;
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(custom_id, custom));
+    if custom {
+        egui::Frame::new()
+            .inner_margin(egui::Margin {
+                left: 22,
+                right: 0,
+                top: 4,
+                bottom: 4,
+            })
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    for f in ALL_FLAGS {
+                        let mut on = spec.exclude_flags.iter().any(|x| x == f);
+                        if ui.checkbox(&mut on, flag_description(f)).changed() {
+                            if on {
+                                spec.exclude_flags.push(f.to_string());
+                            } else {
+                                spec.exclude_flags.retain(|x| x != f);
+                            }
+                            changed = true;
+                        }
+                    }
+                });
+            });
+    }
+
+    // One version of each game, with the region order on one line.
+    section(ui, "One version of each game");
+    changed |= ui
+        .checkbox(&mut spec.one_game_one_rom, "Keep only the best version of each game (1G1R)")
+        .on_hover_text("Picks by region preference, then verified dumps, then the latest revision. Multi-disc games stay together.")
+        .changed();
+    if spec.one_game_one_rom {
+        let edit_id = ui.make_persistent_id((id, "edit-regions"));
+        let mut editing: bool = ui.data_mut(|d| d.get_temp(edit_id)).unwrap_or(false);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Preferred regions:").weak());
+            ui.label(spec.region_priority.join(" › "));
+            if ui
+                .small_button(if editing { "Done" } else { "Edit" })
+                .clicked()
+            {
+                editing = !editing;
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(edit_id, editing));
+        if editing {
+            let mut swap: Option<(usize, usize)> = None;
+            let mut remove: Option<usize> = None;
+            let n = spec.region_priority.len();
+            egui::Grid::new(format!("{id}-prio"))
+                .num_columns(4)
+                .spacing([6.0, 2.0])
+                .show(ui, |ui| {
+                    for (i, r) in spec.region_priority.iter().enumerate() {
+                        ui.label(format!("{}. {r}", i + 1));
+                        if ui
+                            .add_enabled(i > 0, egui::Button::new("⬆").small())
+                            .on_hover_text("Prefer more")
+                            .clicked()
+                        {
+                            swap = Some((i, i - 1));
+                        }
+                        if ui
+                            .add_enabled(i + 1 < n, egui::Button::new("⬇").small())
+                            .on_hover_text("Prefer less")
+                            .clicked()
+                        {
+                            swap = Some((i, i + 1));
+                        }
+                        if ui.small_button("×").on_hover_text("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                });
+            if let Some((a, b)) = swap {
+                spec.region_priority.swap(a, b);
+                changed = true;
+            }
+            if let Some(i) = remove {
+                spec.region_priority.remove(i);
+                changed = true;
+            }
+            let missing: Vec<&&str> = COMMON_REGIONS
+                .iter()
+                .filter(|r| !spec.region_priority.iter().any(|x| x == **r))
+                .collect();
+            if !missing.is_empty() {
+                egui::ComboBox::from_id_salt(format!("{id}-addregion"))
+                    .selected_text("Add a region…")
+                    .show_ui(ui, |ui| {
+                        for r in missing {
+                            if ui.selectable_label(false, r.to_string()).clicked() {
+                                spec.region_priority.push(r.to_string());
+                                changed = true;
+                            }
+                        }
+                    });
+            }
+        }
+    }
+
+    // Everything else, folded away until wanted.
+    let active = [
+        spec.only_unplayed,
+        !spec.genres.is_empty(),
+        !spec.tags.is_empty(),
+        !spec.exclude_tags.is_empty(),
+        !spec.regions.is_empty(),
+        !spec.languages.is_empty(),
+        !spec.exclude_titles.is_empty(),
+        !spec.include_titles.is_empty(),
+    ]
+    .iter()
+    .filter(|b| **b)
+    .count();
+    ui.add_space(6.0);
+    let title = if active > 0 {
+        format!("More filters ({active} on)")
+    } else {
+        "More filters".to_string()
+    };
+    egui::CollapsingHeader::new(RichText::new(title).strong())
+        .id_salt((id, "more-filters"))
+        .default_open(false)
+        .show(ui, |ui| {
+            changed |= more_filters(ui, id, spec, genres, tags);
+        });
+    changed
+}
+
+/// Played, genres, tags, regions, languages and titles.
+fn more_filters(
+    ui: &mut Ui,
+    id: &str,
+    spec: &mut FilterSpec,
+    genres: &[(String, u64)],
+    tags: &[(String, u64)],
+) -> bool {
+    let mut changed = false;
     changed |= ui
         .checkbox(&mut spec.only_unplayed, "Only games I haven't played")
         .changed();
@@ -213,12 +391,7 @@ pub fn filter_editor(
             });
             ch
         };
-    if genres.is_empty() {
-        ui.label(
-            RichText::new("No genres yet: they're filled in when you import or download artwork.")
-                .weak(),
-        );
-    } else {
+    if !genres.is_empty() {
         ui.label("Only these genres (none ticked = any):");
         changed |= toggle_list(ui, &mut spec.genres, genres, "");
     }
@@ -235,105 +408,7 @@ pub fn filter_editor(
             changed = true;
         }
     }
-
-    section(ui, "Unwanted releases");
-    ui.horizontal(|ui| {
-        if ui
-            .button("Tick the usual junk")
-            .on_hover_text("Betas, prototypes, demos, BIOS, bad dumps…")
-            .clicked()
-        {
-            for f in DEFAULT_JUNK {
-                if !spec.exclude_flags.iter().any(|x| x == f) {
-                    spec.exclude_flags.push(f.to_string());
-                }
-            }
-            changed = true;
-        }
-        if ui.button("Clear").clicked() {
-            spec.exclude_flags.clear();
-            changed = true;
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 16.0;
-        for f in ALL_FLAGS {
-            let mut on = spec.exclude_flags.iter().any(|x| x == f);
-            if ui.checkbox(&mut on, flag_description(f)).changed() {
-                if on {
-                    spec.exclude_flags.push(f.to_string());
-                } else {
-                    spec.exclude_flags.retain(|x| x != f);
-                }
-                changed = true;
-            }
-        }
-    });
-
-    section(ui, "One game, one ROM (1G1R)");
-    changed |= ui
-        .checkbox(&mut spec.one_game_one_rom, "Keep only the best version of each game")
-        .on_hover_text("Picks by region preference, then verified dumps, then the latest revision. Multi-disc games stay together.")
-        .changed();
-    if spec.one_game_one_rom {
-        ui.label(RichText::new("Region preference (top = most preferred):").weak());
-        let mut swap: Option<(usize, usize)> = None;
-        let mut remove: Option<usize> = None;
-        let n = spec.region_priority.len();
-        egui::Grid::new(format!("{id}-prio"))
-            .num_columns(4)
-            .spacing([6.0, 2.0])
-            .show(ui, |ui| {
-                for (i, r) in spec.region_priority.iter().enumerate() {
-                    ui.label(format!("{}. {r}", i + 1));
-                    if ui
-                        .add_enabled(i > 0, egui::Button::new("⬆").small())
-                        .on_hover_text("Prefer more")
-                        .clicked()
-                    {
-                        swap = Some((i, i - 1));
-                    }
-                    if ui
-                        .add_enabled(i + 1 < n, egui::Button::new("⬇").small())
-                        .on_hover_text("Prefer less")
-                        .clicked()
-                    {
-                        swap = Some((i, i + 1));
-                    }
-                    if ui.small_button("×").on_hover_text("Remove").clicked() {
-                        remove = Some(i);
-                    }
-                    ui.end_row();
-                }
-            });
-        if let Some((a, b)) = swap {
-            spec.region_priority.swap(a, b);
-            changed = true;
-        }
-        if let Some(i) = remove {
-            spec.region_priority.remove(i);
-            changed = true;
-        }
-        let missing: Vec<&&str> = COMMON_REGIONS
-            .iter()
-            .filter(|r| !spec.region_priority.iter().any(|x| x == **r))
-            .collect();
-        if !missing.is_empty() {
-            egui::ComboBox::from_id_salt(format!("{id}-addregion"))
-                .selected_text("Add a region…")
-                .show_ui(ui, |ui| {
-                    for r in missing {
-                        if ui.selectable_label(false, r.to_string()).clicked() {
-                            spec.region_priority.push(r.to_string());
-                            changed = true;
-                        }
-                    }
-                });
-        }
-    }
-
-    section(ui, "Regions and languages");
-    ui.label(RichText::new("Leave everything unticked to keep all regions.").weak());
+    ui.label("Only these regions (none ticked = any):");
     ui.horizontal_wrapped(|ui| {
         for r in COMMON_REGIONS {
             let mut on = spec.regions.iter().any(|x| x == r);
@@ -357,8 +432,6 @@ pub fn filter_editor(
             false,
         );
     });
-
-    section(ui, "Titles");
     ui.label("Leave out titles matching (one per line, * wildcards allowed):");
     changed |= edit_list(ui, &mut spec.exclude_titles, "\n", "e.g. *Pinball*", true);
     ui.label("Only include titles matching (blank = everything):");

@@ -22,6 +22,20 @@
 - **Clean up → Trash:** shows how much is in the Trash, with an **Empty
   trash** button.
 
+### Improved
+- **A simpler SD card page.** The card editor is split into three tabs:
+  **Device** (handheld, firmware, card size), **Games** (hand-picked games
+  and rules) and **Copy to card** (where to copy, options, artwork). The
+  summary of what goes on the card stays on the right.
+- **Simpler rules** (on SD cards and in Clean up):
+  - unwanted releases are a choice of **Keep everything**, **Leave out
+    junk** or **Custom**; the individual checkboxes only show under
+    Custom;
+  - one version of each game is one switch, with the region order on a
+    single line and an **Edit** button;
+  - genres, tags, played, regions, languages and titles are under **More
+    filters**, closed until needed, with a count of the ones in use.
+
 ## 0.2.9
 
 ### New
