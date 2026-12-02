@@ -1,15 +1,11 @@
 use crate::app::RomApp;
 use crate::themes::{self, ThemeId};
-use crate::widgets::{card, page_title, section};
+use crate::widgets::{card, section};
 use egui::{RichText, Ui};
 
 impl RomApp {
-    pub fn themes_page(&mut self, ui: &mut Ui) {
-        page_title(
-            ui,
-            "Themes",
-            "Change how Tabularium looks. Your choice is remembered.",
-        );
+    /// Settings > Appearance: themes, screen effects and motion.
+    pub fn appearance_settings(&mut self, ui: &mut Ui) {
         let current = self.settings.theme;
         let mut chosen = None;
         let width = ui.available_width();

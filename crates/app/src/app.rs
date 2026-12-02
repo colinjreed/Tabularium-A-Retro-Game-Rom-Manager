@@ -16,22 +16,18 @@ pub enum Page {
     Library,
     Import,
     Clean,
-    Artwork,
-    Bios,
     Collections,
-    Themes,
+    Bios,
     Settings,
 }
 
 impl Page {
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 6] = [
         Page::Library,
         Page::Import,
         Page::Clean,
-        Page::Artwork,
-        Page::Bios,
         Page::Collections,
-        Page::Themes,
+        Page::Bios,
         Page::Settings,
     ];
 
@@ -40,11 +36,9 @@ impl Page {
         match self {
             Page::Library => (Icon::Library, "📚", "Library"),
             Page::Import => (Icon::Import, "📥", "Import"),
-            Page::Clean => (Icon::Clean, "✂", "Clean up"),
-            Page::Artwork => (Icon::Artwork, "🖼", "Artwork"),
-            Page::Bios => (Icon::Bios, "🔑", "BIOS"),
+            Page::Clean => (Icon::Clean, "✂", "Tidy up"),
             Page::Collections => (Icon::Sd, "💾", "SD cards"),
-            Page::Themes => (Icon::Themes, "🎨", "Themes"),
+            Page::Bios => (Icon::Bios, "🔑", "BIOS"),
             Page::Settings => (Icon::Settings, "⚙", "Settings"),
         }
     }
@@ -293,12 +287,17 @@ impl RomApp {
                 self.notify(format!("Found genres for {n} game(s)."));
             }
             Some(JobOutput::Rename { report, applied }) => {
+                self.clean.names_to_fix = Some(if applied {
+                    report.conflicts.len()
+                } else {
+                    report.changes.len()
+                });
                 if applied {
                     self.reload();
                     let mut msg = format!("Renamed {} ROM(s).", report.applied);
                     if !report.conflicts.is_empty() {
                         msg += &format!(
-                            " {} skipped because the name was taken: they're listed in Clean up, \
+                            " {} skipped because the name was taken: they're listed in Tidy up, \
                              to merge or move to the Trash.",
                             report.conflicts.len()
                         );
@@ -336,7 +335,35 @@ impl RomApp {
                 }
                 self.notify(msg);
             }
+            Some(JobOutput::Checked { report, missing }) => {
+                self.clean.names_to_fix = Some(report.changes.len());
+                self.clean.missing_files = Some(missing);
+                self.clean.rename = (!report.changes.is_empty()).then_some(report);
+                let mut msg = "Checked the library.".to_string();
+                if let Some(n) = self.clean.names_to_fix.filter(|n| *n > 0) {
+                    msg += &format!(" {n} name(s) could be fixed: they're listed on the right.");
+                }
+                if missing > 0 {
+                    msg += &format!(" {missing} game(s) have missing files: use Repair.");
+                }
+                self.notify(msg);
+            }
+            Some(JobOutput::FixAll(r)) => {
+                self.reload();
+                let r = *r;
+                self.clean.names_to_fix = Some(r.conflicts.len());
+                self.clean.rename = None;
+                self.clean.conflicts = r.conflicts;
+                self.clean.results = Some(r.removable);
+                self.clean.fixed = Some(r.done);
+                if let Some(e) = r.errors.first() {
+                    self.notify_err(format!("{} step(s) had problems: {e}", r.errors.len()));
+                } else {
+                    self.notify("Done. Anything that needs your OK is listed on the right.");
+                }
+            }
             Some(JobOutput::LostFiles(r)) => {
+                self.clean.missing_files = Some(r.missing.len());
                 self.reload();
                 let mut msg = if r.restored > 0 {
                     format!(
@@ -535,22 +562,21 @@ impl RomApp {
                     ui.label("Folder name:");
                     ui.text_edit_singleline(&mut self.new_library_name);
                 });
-                if let Some(p) = widgets::path_entry(ui, "new-lib", "Create here") {
-                    self.create_library(p);
-                }
-                if ui.button("Choose where to create it…").clicked() {
-                    if let Some(parent) = rfd::FileDialog::new()
-                        .set_title("Where should the library go?")
-                        .pick_folder()
-                    {
-                        let name = self.new_library_name.trim();
-                        let path = if name.is_empty() {
-                            parent
-                        } else {
-                            parent.join(name)
-                        };
-                        self.create_library(path);
-                    }
+                ui.label("Where to put it:");
+                if let Some(parent) = widgets::folder_field(
+                    ui,
+                    "new-lib",
+                    None,
+                    "Where should the library go?",
+                    "Create",
+                ) {
+                    let name = self.new_library_name.trim();
+                    let path = if name.is_empty() {
+                        parent
+                    } else {
+                        parent.join(name)
+                    };
+                    self.create_library(path);
                 }
             });
             widgets::card(&mut cols[1], |ui| {
@@ -563,19 +589,9 @@ impl RomApp {
                     "A folder containing library.db (libraries from the earlier command-line \
                           version work too).",
                 );
-                if ui.button("Open library folder…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                        if Library::is_library(&p) {
-                            self.open_library(p);
-                        } else {
-                            self.notify_err(format!(
-                                "{} isn't a Tabularium library (no library.db).",
-                                p.display()
-                            ));
-                        }
-                    }
-                }
-                if let Some(p) = widgets::path_entry(ui, "open-lib", "Open") {
+                if let Some(p) =
+                    widgets::folder_field(ui, "open-lib", None, "Library folder", "Open")
+                {
                     if Library::is_library(&p) {
                         self.open_library(p);
                     } else {
@@ -762,10 +778,6 @@ impl eframe::App for RomApp {
             ))
             .show(ui, |ui| {
                 crate::themes::paint_panel(ui, crate::themes::Area::Main, &mut self.theme_tex);
-                if self.page == Page::Themes {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.themes_page(ui));
-                    return;
-                }
                 if self.lib.is_none() && self.page != Page::Settings {
                     egui::ScrollArea::vertical().show(ui, |ui| self.welcome(ui));
                     return;
@@ -778,18 +790,12 @@ impl eframe::App for RomApp {
                             .inner
                     }
                     Page::Clean => self.clean_page(ui),
-                    Page::Artwork => {
-                        egui::ScrollArea::vertical()
-                            .show(ui, |ui| self.artwork_page(ui))
-                            .inner
-                    }
                     Page::Bios => {
                         egui::ScrollArea::vertical()
                             .show(ui, |ui| self.bios_page(ui))
                             .inner
                     }
                     Page::Collections => self.collections_page(ui),
-                    Page::Themes => {}
                     Page::Settings => {
                         egui::ScrollArea::vertical()
                             .show(ui, |ui| self.settings_page(ui))

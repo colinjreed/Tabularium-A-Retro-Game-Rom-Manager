@@ -33,6 +33,13 @@ pub enum JobOutput {
         report: tabularium_core::rename::FixReport,
         applied: bool,
     },
+    /// Check library: names that could be fixed, and games with missing files.
+    Checked {
+        report: tabularium_core::rename::FixReport,
+        missing: usize,
+    },
+    /// Fix all: what was done and what's left to review.
+    FixAll(Box<crate::pages::clean::FixAllReport>),
     /// Games whose files were found in the trash and put back.
     LostFiles(tabularium_core::library::LostFiles),
     /// Taken names merged or sent to the Trash.

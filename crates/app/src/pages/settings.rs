@@ -8,6 +8,53 @@ const REPO: &str = "https://github.com/colinjreed/Tabularium-A-Retro-Game-Rom-Ma
 impl RomApp {
     pub fn settings_page(&mut self, ui: &mut Ui) {
         page_title(ui, "Settings", "");
+        let id = egui::Id::unique("settings-tab");
+        let mut tab: u8 = ui.data_mut(|d| d.get_persisted(id)).unwrap_or(0);
+        ui.horizontal(|ui| {
+            for (i, label) in ["Appearance", "Handhelds", "Artwork", "Library", "About"]
+                .iter()
+                .enumerate()
+            {
+                let r = ui.add_sized(
+                    [120.0, 30.0],
+                    egui::Button::selectable(
+                        tab == i as u8,
+                        RichText::new(*label).size(crate::themes::fs(15.0)),
+                    ),
+                );
+                if r.clicked() {
+                    tab = i as u8;
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_persisted(id, tab));
+        ui.separator();
+        ui.add_space(4.0);
+        match tab {
+            0 => self.appearance_settings(ui),
+            1 => self.handheld_settings(ui),
+            2 => {
+                self.artwork_settings(ui);
+                ui.add_space(10.0);
+                self.matching_settings(ui);
+                ui.add_space(10.0);
+                card(ui, |ui| {
+                    egui::CollapsingHeader::new(RichText::new("ScreenScraper account").strong())
+                        .default_open(!self.settings.screenscraper.user.is_empty())
+                        .show(ui, |ui| self.screenscraper_settings(ui));
+                });
+            }
+            3 => {
+                self.library_settings(ui);
+                ui.add_space(10.0);
+                self.name_settings(ui);
+            }
+            _ => self.about(ui),
+        }
+    }
+
+    /// Where the library is.
+    fn library_settings(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
             section(ui, "Library");
             match &self.lib {
@@ -40,52 +87,55 @@ impl RomApp {
                 }
             });
         });
-        ui.add_space(10.0);
-        card(ui, |ui| {
-            section(ui, "ScreenScraper account");
-            let builtin =
-                tabularium_core::scrapers::screenscraper::Credentials::builtin_dev().is_some();
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Artwork from");
-                ui.hyperlink_to("ScreenScraper.fr", "https://www.screenscraper.fr");
-                ui.label(if builtin {
-                    "needs a free account there; your own daily quota applies."
-                } else {
-                    "needs your account plus developer credentials, which can be requested on the \
+    }
+
+    /// ScreenScraper login.
+    fn screenscraper_settings(&mut self, ui: &mut Ui) {
+        let builtin =
+            tabularium_core::scrapers::screenscraper::Credentials::builtin_dev().is_some();
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Artwork from");
+            ui.hyperlink_to("ScreenScraper.fr", "https://www.screenscraper.fr");
+            ui.label(if builtin {
+                "needs a free account there; your own daily quota applies."
+            } else {
+                "needs your account plus developer credentials, which can be requested on the \
                      ScreenScraper forum."
-                });
             });
-            let c = &mut self.settings.screenscraper;
-            egui::Grid::new("ss")
-                .num_columns(2)
-                .spacing([10.0, 6.0])
-                .show(ui, |ui| {
-                    ui.label("Username");
-                    ui.text_edit_singleline(&mut c.user);
+        });
+        let c = &mut self.settings.screenscraper;
+        egui::Grid::new("ss")
+            .num_columns(2)
+            .spacing([10.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("Username");
+                ui.text_edit_singleline(&mut c.user);
+                ui.end_row();
+                ui.label("Password");
+                ui.add(egui::TextEdit::singleline(&mut c.password).password(true));
+                ui.end_row();
+                if !builtin {
+                    ui.label("Developer ID");
+                    ui.text_edit_singleline(&mut c.dev_id);
                     ui.end_row();
-                    ui.label("Password");
-                    ui.add(egui::TextEdit::singleline(&mut c.password).password(true));
+                    ui.label("Developer password");
+                    ui.add(egui::TextEdit::singleline(&mut c.dev_password).password(true));
                     ui.end_row();
-                    if !builtin {
-                        ui.label("Developer ID");
-                        ui.text_edit_singleline(&mut c.dev_id);
-                        ui.end_row();
-                        ui.label("Developer password");
-                        ui.add(egui::TextEdit::singleline(&mut c.dev_password).password(true));
-                        ui.end_row();
-                    }
-                });
-            ui.checkbox(
-                &mut self.settings.remember_passwords,
-                "Remember passwords on this computer",
-            );
-            ui.label(RichText::new(
+                }
+            });
+        ui.checkbox(
+            &mut self.settings.remember_passwords,
+            "Remember passwords on this computer",
+        );
+        ui.label(RichText::new(
                 "Passwords are stored unencrypted in this app's settings file when remembered. Otherwise \
                  they're kept until you quit. The SCREENSCRAPER_USER / _PASSWORD / _DEVID / _DEVPASSWORD \
                  environment variables also work.",
             ).weak().small());
-        });
-        ui.add_space(10.0);
+    }
+
+    /// The person's own handhelds.
+    fn handheld_settings(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
             section(ui, "My handhelds");
             ui.label(
@@ -127,7 +177,10 @@ impl RomApp {
                 }
             }
         });
-        ui.add_space(10.0);
+    }
+
+    /// US / European / Japanese system names.
+    fn name_settings(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
             section(ui, "System names");
             use tabularium_core::systems::{set_name_region, NameRegion};
@@ -155,7 +208,10 @@ impl RomApp {
             }
             ui.label(RichText::new("Only changes the names shown here; folder names on SD cards follow each firmware.").weak());
         });
-        ui.add_space(10.0);
+    }
+
+    /// How strictly libretro art is matched by name.
+    fn matching_settings(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
             section(ui, "libretro artwork matching");
             ui.add(
@@ -165,7 +221,10 @@ impl RomApp {
                 "Lower finds art for more oddly named ROMs, but risks picking the wrong game's art. 0.92 is a safe default.",
             ).weak());
         });
-        ui.add_space(10.0);
+    }
+
+    /// Version, licence and credits.
+    fn about(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
             section(
                 ui,

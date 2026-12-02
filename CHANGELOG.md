@@ -35,6 +35,25 @@
     single line and an **Edit** button;
   - genres, tags, played, regions, languages and titles are under **More
     filters**, closed until needed, with a count of the ones in use.
+- **Clean up is now Tidy up: one checklist.** Each line says how something
+  stands, with one button: names & ScummVM IDs, artwork, genres, BIOS,
+  device compatibility, duplicates & unwanted versions, and the trash
+  (plus missing files or disc rechecks, only when needed).
+  - **Check library** looks for names to fix and missing files without
+    changing anything.
+  - **Fix all** does the safe things (official names, ScummVM IDs, genres,
+    missing artwork, compatibility ratings), then lists what it did and
+    anything that needs your OK. Nothing goes to the trash without it.
+  - Review lists appear on the right only when there's something to review.
+- **A shorter menu:** Library, Import, Tidy up, SD cards, BIOS, Settings.
+  Themes and the artwork sources moved into **Settings**, which has tabs:
+  Appearance, Handhelds, Artwork (with the ScreenScraper account), Library
+  and About. Artwork downloads and genre lookups are in Tidy up.
+- **Import:** a large drop area for folders and files, with the copy/move
+  choice and the options below once something's added.
+- **One folder control everywhere:** type or paste a path, or Browse,
+  instead of separate buttons and path boxes.
+- Shorter descriptions, with the detail in tooltips.
 
 ## 0.2.9
 

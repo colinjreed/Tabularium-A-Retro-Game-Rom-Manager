@@ -27,144 +27,526 @@ pub struct CleanPage {
     pub systems: Vec<String>,
     pub results: Option<Vec<Rejected>>,
     pub confirm_empty_trash: bool,
+    /// Names to fix found by the last check (None: not checked yet).
+    pub names_to_fix: Option<usize>,
+    /// Games whose files are missing, from the last check.
+    pub missing_files: Option<usize>,
+    /// What "Fix all" did, shown above the review lists.
+    pub fixed: Option<Vec<String>>,
+    /// Which row's details are open below the checklist.
+    pub open_lists: bool,
+    pub open_rules: bool,
+    /// BIOS summary, cached per library reload: (required missing, optional missing).
+    bios: Option<(u64, Vec<String>, usize)>,
+}
+
+/// What "Fix all" did and what's left for the person to decide.
+pub struct FixAllReport {
+    pub done: Vec<String>,
+    pub conflicts: Vec<Conflict>,
+    pub removable: Vec<Rejected>,
+    pub errors: Vec<String>,
+}
+
+/// A checklist row: status (✔ / needs attention / neutral), title, detail,
+/// and its buttons.
+type Row = (Option<bool>, &'static str, String, Vec<(&'static str, Act)>);
+
+/// A checklist button pressed.
+enum Act {
+    CheckNames,
+    FindIds,
+    Art,
+    ArtSettings,
+    Genres,
+    OpenBios,
+    Ratings,
+    Lists,
+    FindRemovable,
+    Rules,
+    EmptyTrash,
+    Repair,
+    Discs,
 }
 
 impl RomApp {
     pub fn clean_page(&mut self, ui: &mut Ui) {
-        egui::Panel::right("clean-results")
-            .resizable(true)
-            .default_size(420.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("clean-res")
-                    .show(ui, |ui| self.clean_results(ui));
-            });
+        let c = &self.clean;
+        let has_review = c.fixed.is_some()
+            || !c.conflicts.is_empty()
+            || c.rename.as_ref().is_some_and(|r| !r.changes.is_empty())
+            || c.results.as_ref().is_some_and(|r| !r.is_empty())
+            || self.artwork.result.is_some();
+        if has_review {
+            egui::Panel::right("clean-results")
+                .resizable(true)
+                .default_size(420.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("clean-res")
+                        .show(ui, |ui| self.clean_results(ui));
+                });
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 page_title(
                     ui,
-                    "Clean up",
-                    "Find duplicates and versions you don't want. Nothing is deleted: removed ROMs go to the \
-                     trash, where you can restore them.",
+                    "Tidy up",
+                    "Check the library, fix what's off and clear out what you don't need. \
+                     Nothing is deleted until you empty the trash.",
                 );
-                let missing = self.data.scummvm_missing;
-                if missing > 0 {
-                    card(ui, |ui| {
-                        section(ui, "ScummVM game IDs");
-                        ui.label(format!(
-                            "{missing} ScummVM game(s) have no game ID, so handheld firmware won't know \
-                             how to start them. If ScummVM is installed on this computer, Tabularium asks \
-                             it to recognise each game from its files, the same way ScummVM's 'Add Game' \
-                             does; otherwise it matches by name."
-                        ));
-                        if ui
-                            .add_enabled(!self.busy(), egui::Button::new(RichText::new("Find ScummVM IDs").strong()))
-                            .clicked()
-                        {
-                            self.start_scummvm_ids(ui.ctx());
-                        }
-                    });
+                ui.horizontal(|ui| {
+                    let idle = !self.busy();
+                    if ui
+                        .add_enabled(idle, egui::Button::new(RichText::new("Check library").strong()))
+                        .on_hover_text("Look for names to fix and missing files. Nothing is changed.")
+                        .clicked()
+                    {
+                        self.start_check(ui.ctx());
+                    }
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Fix all"))
+                        .on_hover_text(
+                            "Give games their official names, find ScummVM IDs, genres and artwork, \
+                             and update compatibility ratings. Then shows what changed, and anything \
+                             that needs your OK (nothing goes to the trash without it).",
+                        )
+                        .clicked()
+                    {
+                        self.start_fix_all(ui.ctx());
+                    }
+                });
+                ui.add_space(8.0);
+                card(ui, |ui| self.checklist(ui));
+                if self.clean.open_lists {
                     ui.add_space(10.0);
+                    card(ui, |ui| self.compat_card(ui));
                 }
-                let n = self.data.discs_to_recheck;
-                if n > 0 {
+                if self.clean.open_rules {
+                    ui.add_space(10.0);
                     card(ui, |ui| {
-                        section(ui, "Disc games");
-                        ui.label(format!(
-                            "{n} disc game(s) were added by an older version, which compared disc games by \
-                             their .cue/.gdi/.ccd file rather than the disc itself, so copies with different \
-                             file names weren't spotted as duplicates. Recheck them once to fix this. It \
-                             reads every track, so it can take a while for large collections."
-                        ));
-                        if ui
-                            .add_enabled(!self.busy(), egui::Button::new(RichText::new("Recheck disc games").strong()))
-                            .clicked()
-                        {
+                        section(ui, "What to clear out");
+                        ui.label(RichText::new("Byte-identical duplicates are always included.").weak());
+                        if systems_picker(ui, "clean-systems", &mut self.clean.systems, &self.data.stats) {
                             self.clean.results = None;
-                            self.start_disc_recheck(ui.ctx());
+                        }
+                        if filter_editor(ui, "clean", &mut self.clean.spec, &self.data.genres, &self.data.tags) {
+                            self.clean.results = None;
+                        }
+                        ui.add_space(8.0);
+                        if ui.button(RichText::new("Find what could go").strong()).clicked() {
+                            self.find_removable();
                         }
                     });
-                    ui.add_space(10.0);
                 }
-                card(ui, |ui| {
-                    section(ui, "File names");
-                    ui.label(
-                        "Rename ROMs to their official names, looked up by checksum in the No-Intro \
-                         lists, and remove numbering like '003 - '. Also moves games filed under the \
-                         wrong system (e.g. Game Gear games saved as .sms). Disc-based and arcade \
-                         systems aren't renamed.",
-                    );
-                    if ui
-                        .add_enabled(!self.busy(), egui::Button::new(RichText::new("Find names to fix").strong()))
-                        .clicked()
-                    {
-                        self.clean.results = None;
-                        self.start_rename(ui.ctx(), false);
-                    }
-                });
-                ui.add_space(10.0);
-                card(ui, |ui| self.compat_card(ui));
-                ui.add_space(10.0);
-                card(ui, |ui| {
-                    section(ui, "Trash");
-                    let n = self.data.trashed.len();
-                    let bytes: u64 = self.data.trashed.iter().map(|r| r.total_size).sum();
-                    if n == 0 {
-                        ui.label(RichText::new("The trash is empty.").weak());
-                    } else {
-                        ui.label(format!(
-                            "{n} game(s) in the trash, using {}. Restore them from Library > Trash, \
-                             or empty it to free the space for good.",
-                            human_size(bytes)
-                        ));
-                        if ui
-                            .add_enabled(!self.busy(), egui::Button::new("Empty trash…"))
-                            .clicked()
-                        {
-                            self.clean.confirm_empty_trash = true;
-                        }
-                    }
-                });
-                ui.add_space(10.0);
-                card(ui, |ui| {
-                    section(ui, "Missing files");
-                    ui.label(
-                        "Checks every game's files are where the library expects them. Games \
-                         whose files ended up in the Trash (a problem in versions up to 0.2.9 \
-                         when merging duplicates) are put back.",
-                    );
-                    if ui
-                        .add_enabled(!self.busy(), egui::Button::new("Find missing files"))
-                        .clicked()
-                    {
-                        self.start_find_lost(ui.ctx());
-                    }
-                });
-                ui.add_space(10.0);
-                card(ui, |ui| {
-                    section(ui, "Systems");
-                    if systems_picker(ui, "clean-systems", &mut self.clean.systems, &self.data.stats) {
-                        self.clean.results = None;
-                    }
-                    if filter_editor(ui, "clean", &mut self.clean.spec, &self.data.genres, &self.data.tags) {
-                        self.clean.results = None;
-                    }
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Byte-identical duplicates are always included.").weak());
-                    if ui.button(RichText::new("Find ROMs to remove").strong()).clicked() {
-                        let (_, rejected) = filters::apply(
-                            self.data.roms.iter().filter(|r| self.clean.systems.is_empty() || self.clean.systems.contains(&r.system)).cloned().collect(),
-                            &self.clean.spec,
-                        );
-                        self.clean.results = Some(rejected);
-                    }
-                });
             });
         });
     }
 
+    fn find_removable(&mut self) {
+        let (_, rejected) = filters::apply(
+            self.data
+                .roms
+                .iter()
+                .filter(|r| self.clean.systems.is_empty() || self.clean.systems.contains(&r.system))
+                .cloned()
+                .collect(),
+            &self.clean.spec,
+        );
+        self.clean.results = Some(rejected);
+    }
+
+    /// Required BIOS missing (system names) and how many optional ones are.
+    fn bios_summary(&mut self) -> (Vec<String>, usize) {
+        let v = self.data.version;
+        if self.clean.bios.as_ref().is_none_or(|b| b.0 != v) {
+            let mine: Vec<String> = self
+                .data
+                .stats
+                .iter()
+                .filter(|(_, s)| s.count > 0)
+                .map(|(k, _)| k.clone())
+                .collect();
+            let statuses = match self.library_root() {
+                Some(root) => tabularium_core::bios::check(&root.join("bios"), Some(&mine), None),
+                None => vec![],
+            };
+            let mut req = vec![];
+            let mut opt = 0;
+            for s in statuses.iter().filter(|s| !s.satisfied()) {
+                if s.req.required {
+                    req.push(systems::name_of(s.req.system).to_string());
+                } else {
+                    opt += 1;
+                }
+            }
+            req.dedup();
+            self.clean.bios = Some((v, req, opt));
+        }
+        let b = self.clean.bios.as_ref().unwrap();
+        (b.1.clone(), b.2)
+    }
+
+    /// One line per thing to look after, each with its status and button.
+    fn checklist(&mut self, ui: &mut Ui) {
+        let total = self.data.roms.len();
+        let mut rows: Vec<Row> = vec![];
+        // Names and IDs.
+        let ids = self.data.scummvm_missing;
+        let names = match self.clean.names_to_fix {
+            None => "Names not checked yet".to_string(),
+            Some(0) => "Names all look right".to_string(),
+            Some(n) => format!("{n} name(s) to fix"),
+        };
+        let mut detail = names;
+        if ids > 0 {
+            detail += &format!(" · {ids} ScummVM game(s) without an ID");
+        }
+        let mut b = vec![];
+        if self.clean.names_to_fix.is_none() {
+            b.push(("Check", Act::CheckNames));
+        }
+        if ids > 0 {
+            b.push(("Find IDs", Act::FindIds));
+        }
+        let ok = self.clean.names_to_fix.map(|n| n == 0 && ids == 0);
+        rows.push((ok, "Names & IDs", detail, b));
+        // Artwork.
+        let art = self.data.with_art.len();
+        rows.push((
+            Some(art >= total),
+            "Artwork",
+            format!("{art} of {total} games have box art"),
+            if art >= total {
+                vec![("Sources…", Act::ArtSettings)]
+            } else {
+                vec![("Download", Act::Art), ("Sources…", Act::ArtSettings)]
+            },
+        ));
+        // Genres.
+        let known = self.data.roms.iter().filter(|r| r.genre.is_some()).count();
+        rows.push((
+            Some(known >= total),
+            "Genres",
+            format!("{known} of {total} games have a genre"),
+            if known >= total {
+                vec![]
+            } else {
+                vec![("Look up", Act::Genres)]
+            },
+        ));
+        // BIOS.
+        let (req, opt) = self.bios_summary();
+        let detail = if !req.is_empty() {
+            format!("Missing: {} BIOS", req.join(", "))
+        } else if opt > 0 {
+            format!("Required files in place · {opt} optional missing")
+        } else {
+            "Everything your systems need is in place".to_string()
+        };
+        rows.push((
+            Some(req.is_empty()),
+            "BIOS",
+            detail,
+            vec![("Open BIOS", Act::OpenBios)],
+        ));
+        // Compatibility.
+        let lists = self.data.compat_lists.len();
+        let mut b = vec![];
+        if lists > 0 {
+            b.push(("Update", Act::Ratings));
+        }
+        b.push((
+            if self.clean.open_lists {
+                "Hide lists"
+            } else {
+                "Lists…"
+            },
+            Act::Lists,
+        ));
+        rows.push((
+            None,
+            "Device compatibility",
+            format!(
+                "{} game(s) rated · {lists} list(s)",
+                self.data.ratings.len()
+            ),
+            b,
+        ));
+        // Duplicates and unwanted versions.
+        let detail = match &self.clean.results {
+            Some(r) if r.is_empty() => "Nothing to clear out with these rules".to_string(),
+            Some(r) => format!(
+                "{} could go · {}",
+                r.len(),
+                human_size(r.iter().map(|x| x.rom.total_size).sum())
+            ),
+            None => rules_summary(&self.clean.spec),
+        };
+        rows.push((
+            self.clean.results.as_ref().map(|r| r.is_empty()),
+            "Duplicates & unwanted",
+            detail,
+            vec![
+                ("Find", Act::FindRemovable),
+                (
+                    if self.clean.open_rules {
+                        "Hide rules"
+                    } else {
+                        "Rules…"
+                    },
+                    Act::Rules,
+                ),
+            ],
+        ));
+        // Trash.
+        let n = self.data.trashed.len();
+        let bytes: u64 = self.data.trashed.iter().map(|r| r.total_size).sum();
+        rows.push((
+            Some(n == 0),
+            "Trash",
+            if n == 0 {
+                "Empty".to_string()
+            } else {
+                format!("{n} game(s) · {}", human_size(bytes))
+            },
+            if n == 0 {
+                vec![]
+            } else {
+                vec![("Empty…", Act::EmptyTrash)]
+            },
+        ));
+        // Repairs, only when needed.
+        if let Some(m) = self.clean.missing_files.filter(|m| *m > 0) {
+            rows.push((
+                Some(false),
+                "Missing files",
+                format!("{m} game(s) have files missing"),
+                vec![("Repair", Act::Repair)],
+            ));
+        }
+        let discs = self.data.discs_to_recheck;
+        if discs > 0 {
+            rows.push((
+                Some(false),
+                "Disc games",
+                format!("{discs} added by an older version need rechecking"),
+                vec![("Recheck", Act::Discs)],
+            ));
+        }
+
+        let mut act = None;
+        let idle = !self.busy();
+        let n_rows = rows.len();
+        for (k, (ok, title, detail, buttons)) in rows.into_iter().enumerate() {
+            let width = ui.available_width();
+            ui.horizontal(|ui| {
+                // Status: a tick, a dot that wants attention, or a hollow ring.
+                let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                let c = r.center();
+                match ok {
+                    Some(true) => {
+                        let col = egui::Color32::from_rgb(0x4c, 0xaf, 0x50);
+                        let st = egui::Stroke::new(2.0, col);
+                        ui.painter().line_segment(
+                            [c + egui::vec2(-5.0, 0.0), c + egui::vec2(-1.5, 4.0)],
+                            st,
+                        );
+                        ui.painter().line_segment(
+                            [c + egui::vec2(-1.5, 4.0), c + egui::vec2(5.5, -4.5)],
+                            st,
+                        );
+                    }
+                    Some(false) => {
+                        ui.painter().circle_filled(c, 5.0, widgets::warn_color(ui));
+                    }
+                    None => {
+                        ui.painter().circle_stroke(
+                            c,
+                            5.0,
+                            egui::Stroke::new(1.5, ui.visuals().weak_text_color()),
+                        );
+                    }
+                }
+                ui.allocate_ui_with_layout(
+                    egui::vec2((width * 0.6).max(220.0), 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.label(RichText::new(title).strong());
+                        ui.add(egui::Label::new(RichText::new(detail).weak()).wrap());
+                    },
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    for (label, a) in buttons.into_iter().rev() {
+                        if ui.add_enabled(idle, egui::Button::new(label)).clicked() {
+                            act = Some(a);
+                        }
+                    }
+                });
+            });
+            if k + 1 < n_rows {
+                ui.separator();
+            }
+        }
+        let ctx = ui.ctx().clone();
+        match act {
+            Some(Act::CheckNames) => self.start_check(&ctx),
+            Some(Act::FindIds) => self.start_scummvm_ids(&ctx),
+            Some(Act::Art) => self.start_scrape(&ctx),
+            Some(Act::ArtSettings) => {
+                self.page = crate::app::Page::Settings;
+                ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("settings-tab"), 2u8));
+            }
+            Some(Act::Genres) => self.start_genres(&ctx),
+            Some(Act::OpenBios) => self.page = crate::app::Page::Bios,
+            Some(Act::Ratings) => self.start_compat(&ctx, None),
+            Some(Act::Lists) => self.clean.open_lists = !self.clean.open_lists,
+            Some(Act::FindRemovable) => self.find_removable(),
+            Some(Act::Rules) => self.clean.open_rules = !self.clean.open_rules,
+            Some(Act::EmptyTrash) => self.clean.confirm_empty_trash = true,
+            Some(Act::Repair) => self.start_find_lost(&ctx),
+            Some(Act::Discs) => {
+                self.clean.results = None;
+                self.start_disc_recheck(&ctx);
+            }
+            None => {}
+        }
+    }
+
+    /// Check library: names to fix (no changes made) and missing files.
+    fn start_check(&mut self, ctx: &egui::Context) {
+        let Some(root) = self.library_root() else {
+            return;
+        };
+        self.clean.fixed = None;
+        self.job = Some(Job::spawn("Checking the library", ctx, move |rep| {
+            let run = || -> tabularium_core::Result<JobOutput> {
+                let lib = Library::open(&root)?;
+                let mut dats = tabularium_core::dats::Dats::new(
+                    tabularium_core::metadata::cache_dir(&lib),
+                    tabularium_core::http::default_fetcher(),
+                );
+                let rename =
+                    tabularium_core::rename::fix_library(&lib, Some(&mut dats), true, false, rep)?;
+                rep.progress(0, 1, "Checking files…");
+                let missing = lib
+                    .active()?
+                    .iter()
+                    .filter(|r| !lib.abspath(&r.path).exists())
+                    .count();
+                Ok(JobOutput::Checked {
+                    report: rename,
+                    missing,
+                })
+            };
+            run().unwrap_or_else(|e| JobOutput::Error(e.to_string()))
+        }));
+    }
+
+    /// Fix all: the safe fixes, then what's left to review.
+    fn start_fix_all(&mut self, ctx: &egui::Context) {
+        let Some(root) = self.library_root() else {
+            return;
+        };
+        let art = self.art_job();
+        let spec = self.clean.spec.clone();
+        let only = self.clean.systems.clone();
+        let lists = !self.data.compat_lists.is_empty();
+        self.artwork.result = None;
+        self.job = Some(Job::spawn("Fixing the library", ctx, move |rep| {
+            let lib = match Library::open(&root) {
+                Ok(l) => l,
+                Err(e) => return JobOutput::Error(e.to_string()),
+            };
+            let fetch = tabularium_core::http::default_fetcher();
+            let mut r = FixAllReport {
+                done: vec![],
+                conflicts: vec![],
+                removable: vec![],
+                errors: vec![],
+            };
+            let mut dats = tabularium_core::dats::Dats::new(
+                tabularium_core::metadata::cache_dir(&lib),
+                fetch.clone(),
+            );
+            match tabularium_core::rename::fix_library(&lib, Some(&mut dats), true, true, rep) {
+                Ok(f) => {
+                    if f.applied > 0 {
+                        r.done.push(format!(
+                            "Renamed {} game(s) to their official names",
+                            f.applied
+                        ));
+                    }
+                    r.conflicts = f.conflicts;
+                    r.errors.extend(f.errors);
+                }
+                Err(e) => r.errors.push(format!("Names: {e}")),
+            }
+            match tabularium_core::metadata::identify_scummvm(&lib, Some(&fetch), rep) {
+                Ok((found, _)) if found > 0 => r.done.push(format!("Found {found} ScummVM ID(s)")),
+                Ok(_) => {}
+                Err(e) => r.errors.push(format!("ScummVM IDs: {e}")),
+            }
+            match tabularium_core::metadata::enrich_genres(&lib, &fetch, rep) {
+                Ok(n) if n > 0 => r.done.push(format!("Found genres for {n} game(s)")),
+                Ok(_) => {}
+                Err(e) => r.errors.push(format!("Genres: {e}")),
+            }
+            if art.ready() {
+                match crate::pages::artwork::run_art(&lib, &root, &art, rep) {
+                    Ok(a) if a.found > 0 => r.done.push(format!("Downloaded {} image(s)", a.found)),
+                    Ok(_) => {}
+                    Err(e) => r.errors.push(format!("Artwork: {e}")),
+                }
+            }
+            if lists {
+                match tabularium_core::compat::refresh_lists(&lib, &fetch, rep) {
+                    Ok(a) => r.done.push(format!(
+                        "Updated compatibility ratings ({} game(s) rated)",
+                        a.games
+                    )),
+                    Err(e) => r.errors.push(format!("Compatibility: {e}")),
+                }
+            }
+            if let Ok(roms) = lib.active() {
+                let pool = roms
+                    .into_iter()
+                    .filter(|x| only.is_empty() || only.contains(&x.system))
+                    .collect();
+                r.removable = filters::apply(pool, &spec).1;
+            }
+            JobOutput::FixAll(Box::new(r))
+        }));
+    }
+
+    /// What Fix all did.
+    fn fix_summary(&mut self, ui: &mut Ui) {
+        let Some(lines) = self.clean.fixed.clone() else {
+            return;
+        };
+        card(ui, |ui| {
+            ui.label(
+                RichText::new("Fixed")
+                    .strong()
+                    .size(crate::themes::fs(15.0)),
+            );
+            if lines.is_empty() {
+                ui.label(RichText::new("Nothing needed fixing.").weak());
+            }
+            for l in &lines {
+                ui.label(format!("✔ {l}"));
+            }
+            if ui.small_button("Close").clicked() {
+                self.clean.fixed = None;
+            }
+        });
+        ui.add_space(8.0);
+    }
+
     fn clean_results(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
+        self.fix_summary(ui);
+        self.art_result(ui);
         if !self.clean.conflicts.is_empty() {
             self.taken_names(ui);
             return;
@@ -357,10 +739,8 @@ impl RomApp {
     fn compat_card(&mut self, ui: &mut Ui) {
         section(ui, "Device compatibility");
         ui.label(
-            "Ratings say which games run on which handhelds (Playable, Some slowdown, Not \
-             compatible), so SD cards only get games that work. They come from community lists \
-             (spreadsheets of games and how they run), from your own ratings in the Library, \
-             and from games you've played on a card.",
+            "Community lists of which games run on which handhelds. Your own ratings in the \
+             Library always win.",
         );
         let rated = self.data.ratings.len();
         let lists = self.data.compat_lists.clone();
@@ -719,6 +1099,24 @@ impl RomApp {
 fn reason_kind(reason: &str) -> String {
     let r = reason.split(':').next().unwrap_or(reason);
     r.split(" of ").next().unwrap_or(r).trim().to_string()
+}
+
+/// The removal rules in a few words.
+fn rules_summary(spec: &FilterSpec) -> String {
+    let mut parts = vec![];
+    if !spec.exclude_flags.is_empty() {
+        parts.push("junk left out");
+    }
+    if spec.one_game_one_rom {
+        parts.push("one version of each game");
+    }
+    if parts.is_empty() {
+        "Exact duplicates only (open Rules… for more)".to_string()
+    } else {
+        let mut s = parts.join(" · ");
+        s[..1].make_ascii_uppercase();
+        s
+    }
 }
 
 #[cfg(test)]

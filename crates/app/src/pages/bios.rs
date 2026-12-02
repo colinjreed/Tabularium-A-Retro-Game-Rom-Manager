@@ -100,8 +100,8 @@ impl RomApp {
         page_title(
             ui,
             "BIOS files",
-            "Some systems need the original console's BIOS to run games. Files are recognised by their MD5 \
-             hash, so it doesn't matter what they're called.",
+            "Some systems need the original console's BIOS. Files are recognised by their contents, \
+             whatever they're called.",
         );
         let Some(root) = self.library_root() else {
             return;
@@ -118,26 +118,6 @@ impl RomApp {
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(
-                        !self.busy(),
-                        egui::Button::new(RichText::new("Import BIOS files…").strong()),
-                    )
-                    .on_hover_text(
-                        "Pick a folder; known BIOS files are copied in under their correct names.",
-                    )
-                    .clicked()
-                {
-                    if let Some(dir) = rfd::FileDialog::new()
-                        .set_title("Folder containing BIOS files")
-                        .pick_folder()
-                    {
-                        let dest = lib_bios.clone();
-                        self.job = Some(Job::spawn("Importing BIOS files", ui.ctx(), move |_| {
-                            JobOutput::BiosImport(bios::import_files(&[dir], &dest, false))
-                        }));
-                    }
-                }
-                if ui
                     .button("Open BIOS folder")
                     .on_hover_text("You can also copy BIOS files into this folder yourself")
                     .clicked()
@@ -152,7 +132,15 @@ impl RomApp {
                     self.bios.lib_status = None;
                 }
             });
-            if let Some(dir) = widgets::path_entry(ui, "bios-src", "Import") {
+            ui.label(RichText::new("Import BIOS files from a folder").strong())
+                .on_hover_text("Known BIOS files are copied in under their correct names.");
+            if let Some(dir) = widgets::folder_field(
+                ui,
+                "bios-src",
+                None,
+                "Folder containing BIOS files",
+                "Import",
+            ) {
                 let dest = lib_bios.clone();
                 self.job = Some(Job::spawn("Importing BIOS files", ui.ctx(), move |_| {
                     JobOutput::BiosImport(bios::import_files(&[dir], &dest, false))
@@ -225,20 +213,16 @@ impl RomApp {
                             );
                         }
                     });
-                if ui.button("Choose card…").clicked() {
-                    let mut dlg = rfd::FileDialog::new().set_title("SD card (its top folder)");
-                    if let Some(d) = &self.settings.last_card_folder {
-                        dlg = dlg.set_directory(d);
-                    }
-                    if let Some(card_dir) = dlg.pick_folder() {
-                        let p = profiles::get(&self.bios.card_profile).unwrap();
-                        let st = bios::check(&card_dir, Some(&my_systems), Some(p));
-                        self.settings.last_card_folder = Some(card_dir.clone());
-                        self.bios.card = Some((card_dir, p.id.to_string(), st));
-                    }
-                }
             });
-            if let Some(card_dir) = widgets::path_entry(ui, "bios-card", "Check") {
+            let start = self.settings.last_card_folder.clone();
+            if let Some(card_dir) = widgets::folder_field(
+                ui,
+                "bios-card",
+                start.as_deref(),
+                "SD card (its top folder)",
+                "Check",
+            ) {
+                self.settings.last_card_folder = Some(card_dir.clone());
                 let p = profiles::get(&self.bios.card_profile).unwrap();
                 let st = bios::check(&card_dir, Some(&my_systems), Some(p));
                 self.bios.card = Some((card_dir, p.id.to_string(), st));

@@ -439,26 +439,34 @@ fn more_filters(
     changed
 }
 
-/// A text box for typing a folder path, with a button. Returns the path when
-/// the button is pressed (or Enter), as a fallback for systems where the
-/// native folder dialog isn't available.
-pub fn path_entry(ui: &mut Ui, id: &str, button: &str) -> Option<std::path::PathBuf> {
-    let key = egui::Id::unique(("path-entry", id));
+/// One control for choosing a folder: type or paste a path and press the
+/// action button (or Enter), or Browse for it. Returns the chosen folder.
+pub fn folder_field(
+    ui: &mut Ui,
+    id: &str,
+    start: Option<&std::path::Path>,
+    dialog_title: &str,
+    action: &str,
+) -> Option<std::path::PathBuf> {
+    let key = egui::Id::unique(("folder-field", id));
     let mut text: String = ui.data_mut(|d| d.get_temp(key).unwrap_or_default());
     let mut out = None;
     ui.horizontal(|ui| {
         let resp = ui.add(
             egui::TextEdit::singleline(&mut text)
-                .hint_text("…or type a folder path")
-                .desired_width(320.0),
+                .hint_text("Folder path")
+                .desired_width(300.0),
         );
+        if ui.button("Browse…").clicked() {
+            let mut dlg = rfd::FileDialog::new().set_title(dialog_title);
+            if let Some(s) = start {
+                dlg = dlg.set_directory(s);
+            }
+            out = dlg.pick_folder();
+        }
+        let typed = !text.trim().is_empty();
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if (ui
-            .add_enabled(!text.trim().is_empty(), egui::Button::new(button))
-            .clicked()
-            || enter)
-            && !text.trim().is_empty()
-        {
+        if (ui.add_enabled(typed, egui::Button::new(action)).clicked() || enter) && typed {
             out = Some(std::path::PathBuf::from(text.trim()));
         }
     });
