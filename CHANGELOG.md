@@ -7,6 +7,12 @@
   headings (by chip). Each brand now has one heading with all its models,
   and unbranded devices are listed last under "Other".
 
+### Changed
+- **System lists are grouped** (SD cards → Games, and Tidy up): systems
+  are listed under Nintendo, Sega, Sony, Microsoft, NEC, Atari, SNK,
+  Arcade, Other consoles & handhelds, Home computers, and Game engines &
+  PC, A to Z within each, with a count and All / None buttons per group.
+
 ## 0.2.10
 
 ### Fixed
