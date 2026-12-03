@@ -31,6 +31,10 @@ pub struct CleanPage {
     pub names_to_fix: Option<usize>,
     /// Games whose files are missing, from the last check.
     pub missing_files: Option<usize>,
+    /// What the last Repair found, while it has games still missing.
+    pub lost: Option<tabularium_core::library::LostFiles>,
+    /// "Remove them from the library" pressed once, waiting for the OK.
+    pub confirm_forget: bool,
     /// What "Fix all" did, shown above the review lists.
     pub fixed: Option<Vec<String>>,
     /// Which row's details are open below the checklist.
@@ -76,7 +80,8 @@ impl RomApp {
             || !c.conflicts.is_empty()
             || c.rename.as_ref().is_some_and(|r| !r.changes.is_empty())
             || c.results.as_ref().is_some_and(|r| !r.is_empty())
-            || self.artwork.result.is_some();
+            || self.artwork.result.is_some()
+            || c.lost.as_ref().is_some_and(|l| !l.missing.is_empty());
         if has_review {
             egui::Panel::right("clean-results")
                 .resizable(true)
@@ -546,6 +551,15 @@ impl RomApp {
 
     fn clean_results(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
+        if self
+            .clean
+            .lost
+            .as_ref()
+            .is_some_and(|l| !l.missing.is_empty())
+        {
+            self.still_missing(ui);
+            return;
+        }
         self.fix_summary(ui);
         self.art_result(ui);
         if !self.clean.conflicts.is_empty() {
@@ -684,6 +698,100 @@ impl RomApp {
         }
         if results.len() > 3000 {
             ui.label(format!("…and {} more", results.len() - 3000));
+        }
+    }
+
+    /// Games Repair couldn't find files for: what that means, and a way to
+    /// take them out of the library.
+    fn still_missing(&mut self, ui: &mut Ui) {
+        let Some(lost) = &self.clean.lost else {
+            return;
+        };
+        let n = lost.missing.len();
+        ui.label(
+            RichText::new(format!("{n} game(s) have no files"))
+                .strong()
+                .size(crate::themes::fs(16.0)),
+        );
+        if lost.restored + lost.found > 0 {
+            ui.label(format!(
+                "Repair found and put back {} other game(s).",
+                lost.restored + lost.found
+            ));
+        }
+        ui.label(
+            RichText::new(
+                "The library still lists these, but their files aren't anywhere in the library \
+                 folder. If you have copies elsewhere, remove them here and import the copies \
+                 again. Removing only tidies the list: no files are touched.",
+            )
+            .weak(),
+        );
+        ui.add_space(4.0);
+        let idle = !self.busy();
+        let mut forget = false;
+        let mut close = false;
+        ui.horizontal_wrapped(|ui| {
+            if self.clean.confirm_forget {
+                if ui
+                    .add_enabled(
+                        idle,
+                        egui::Button::new(
+                            RichText::new(format!("Yes, remove {n} from the library"))
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(widgets::err_color(ui)),
+                    )
+                    .clicked()
+                {
+                    forget = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.clean.confirm_forget = false;
+                }
+            } else {
+                if ui
+                    .add_enabled(idle, egui::Button::new("Remove them from the library…"))
+                    .clicked()
+                {
+                    self.clean.confirm_forget = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            }
+        });
+        ui.separator();
+        for name in lost.missing.iter().take(3000) {
+            ui.add(egui::Label::new(name).truncate())
+                .on_hover_text(name);
+        }
+        if n > 3000 {
+            ui.label(RichText::new(format!("…and {} more", n - 3000)).weak());
+        }
+        let ids = if forget {
+            lost.missing_ids.clone()
+        } else {
+            vec![]
+        };
+        if close {
+            self.clean.lost = None;
+        }
+        if forget {
+            self.clean.confirm_forget = false;
+            let res = self.lib.as_ref().map(|lib| lib.forget(&ids));
+            match res {
+                Some(Ok(k)) => {
+                    self.clean.lost = None;
+                    self.clean.missing_files = Some(0);
+                    self.reload();
+                    self.notify(format!(
+                        "Removed {k} game(s) without files from the library."
+                    ));
+                }
+                Some(Err(e)) => self.notify_err(e.to_string()),
+                None => {}
+            }
         }
     }
 

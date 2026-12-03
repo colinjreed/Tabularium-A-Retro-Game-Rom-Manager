@@ -406,3 +406,49 @@ fn emptying_the_trash_deletes_only_trashed_games() {
     let left: Vec<_> = fs::read_dir(lib.root.join("trash")).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[test]
+fn repair_finds_files_renamed_behind_the_librarys_back() {
+    // What an interrupted rename left behind: the files have their new names
+    // but the library still has the old ones.
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    write(&src.join("Sonic.md"), b"sonic the hedgehog");
+    write(&src.join("Columns.md"), b"columns");
+    write(&src.join("Gunstar.md"), b"gunstar heroes");
+    let lib = Library::create(&tmp.path().join("lib")).unwrap();
+    import(&lib, &[src], &ImportOptions::default(), &Silent).unwrap();
+    let roms = lib.active().unwrap();
+    let path_of = |stem: &str| {
+        lib.root
+            .join(&roms.iter().find(|r| r.stem == stem).unwrap().path)
+    };
+    let dir = path_of("Sonic").parent().unwrap().to_path_buf();
+    fs::rename(
+        path_of("Sonic"),
+        dir.join("Sonic The Hedgehog (USA, Europe).md"),
+    )
+    .unwrap();
+    fs::rename(path_of("Columns"), dir.join("Columns (World).md")).unwrap();
+    // This one is really gone.
+    fs::remove_file(path_of("Gunstar")).unwrap();
+    // An unrelated file of the same size as Gunstar must not be taken for it.
+    fs::write(dir.join("Not Gunstar.md"), b"gunstar villain").unwrap();
+
+    let rep = lib.find_lost_files(&Silent).unwrap();
+    assert_eq!(rep.found, 2);
+    assert_eq!(rep.missing, vec!["Gunstar".to_string()]);
+    let active = lib.active().unwrap();
+    let sonic = active
+        .iter()
+        .find(|r| r.stem == "Sonic The Hedgehog (USA, Europe)")
+        .expect("Sonic points at its renamed file");
+    assert!(lib.root.join(&sonic.path).exists());
+    assert!(active.iter().any(|r| r.stem == "Columns (World)"));
+
+    // The one with no files can be taken out of the list; no file is touched.
+    assert_eq!(lib.forget(&rep.missing_ids).unwrap(), 1);
+    assert_eq!(lib.active().unwrap().len(), 2);
+    assert!(dir.join("Not Gunstar.md").exists());
+    assert!(lib.find_lost_files(&Silent).unwrap().missing.is_empty());
+}
