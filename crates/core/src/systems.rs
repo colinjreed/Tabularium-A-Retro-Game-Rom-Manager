@@ -2371,6 +2371,54 @@ pub fn get(id: &str) -> Option<&'static System> {
     SYSTEMS.iter().find(|s| s.id == id)
 }
 
+/// Headings for lists of systems, in the order they're shown.
+pub const GROUPS: &[&str] = &[
+    "Nintendo",
+    "Sega",
+    "Sony",
+    "Microsoft",
+    "NEC",
+    "Atari",
+    "SNK",
+    "Arcade",
+    "Other consoles & handhelds",
+    "Home computers",
+    "Game engines & PC",
+];
+
+impl System {
+    /// Which of [`GROUPS`] this system is listed under.
+    pub fn group(&self) -> &'static str {
+        match self.id {
+            "nes" | "fds" | "snes" | "gb" | "gbc" | "gba" | "n64" | "nds" | "virtualboy"
+            | "pokemini" | "gamecube" | "n3ds" | "n64dd" | "satellaview" | "sufami" | "switch"
+            | "wii" | "wiiu" | "gameandwatch" => "Nintendo",
+            "genesis" | "sega32x" | "mastersystem" | "gamegear" | "sg1000" | "segacd"
+            | "saturn" | "dreamcast" => "Sega",
+            "psx" | "psp" | "ps2" | "ps3" | "psvita" => "Sony",
+            "xbox" | "xbox360" => "Microsoft",
+            "pcengine" | "pcenginecd" | "supergrafx" | "pcfx" => "NEC",
+            "atari2600" | "atari5200" | "atari7800" | "atarilynx" | "atarijaguar"
+            | "atarijaguarcd" => "Atari",
+            "ngp" | "ngpc" | "neogeocd" => "SNK",
+            "arcade" | "mame" | "cps1" | "cps2" | "cps3" | "neogeo" | "atomiswave" | "naomi"
+            | "naomi2" | "model2" | "model3" | "stv" | "triforce" | "laserdisc" | "fpinball"
+            | "vpinball" => "Arcade",
+            "msx" | "msx2" | "msxturbor" | "amiga" | "amigacd32" | "cdtv" | "amstradcpc"
+            | "apple2" | "apple2gs" | "archimedes" | "atari800" | "atarist" | "bbcmicro"
+            | "c64" | "coco" | "dragon32" | "electron" | "fm7" | "fmtowns" | "macintosh"
+            | "moto" | "oric" | "pc88" | "pc98" | "plus4" | "samcoupe" | "spectravideo"
+            | "ti99" | "trs80" | "vic20" | "x1" | "x68000" | "zx81" | "zxnext" | "zxspectrum"
+            | "adam" => "Home computers",
+            "dos" | "scummvm" | "pico8" | "chailove" | "doom" | "easyrpg" | "flash" | "j2me"
+            | "lowresnx" | "lutro" | "mugen" | "openbor" | "quake" | "solarus" | "tic80"
+            | "uzebox" | "vircon32" | "wasm4" | "windows3x" | "windows9x" | "zmachine" | "mess"
+            | "palm" | "symbian" | "ngage" | "arduboy" => "Game engines & PC",
+            _ => "Other consoles & handhelds",
+        }
+    }
+}
+
 /// Which region's names to show for systems known by different names
 /// (Super Nintendo / Super Famicom, Genesis / Mega Drive, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -2603,6 +2651,13 @@ pub const FOLDER_SUFFIXES: &[(&str, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_group_is_listed() {
+        for s in super::SYSTEMS {
+            assert!(super::GROUPS.contains(&s.group()), "{}", s.id);
+        }
+    }
+
     use super::*;
 
     #[test]

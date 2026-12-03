@@ -123,24 +123,64 @@ pub fn systems_picker(
         }
     });
     if !all {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
-            for s in &present {
-                let mut on = selected.iter().any(|x| x == s.id);
-                let n = stats.get(s.id).map(|st| st.count).unwrap_or(0);
-                if ui
-                    .checkbox(&mut on, format!("{}  ({n})", s.display_name()))
-                    .changed()
-                {
-                    if on {
-                        selected.push(s.id.to_string());
-                    } else {
-                        selected.retain(|x| x != s.id);
+        // Grouped by maker (then arcade, computers, engines), A to Z inside
+        // each group, so a long list is easy to scan.
+        for &group in systems::GROUPS {
+            let mut list: Vec<&systems::System> = present
+                .iter()
+                .copied()
+                .filter(|s| s.group() == group)
+                .collect();
+            if list.is_empty() {
+                continue;
+            }
+            list.sort_by_key(|s| s.display_name().to_lowercase());
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(group).strong());
+                let ticked = list
+                    .iter()
+                    .filter(|s| selected.iter().any(|x| x == s.id))
+                    .count();
+                ui.label(
+                    RichText::new(format!("{ticked} of {}", list.len()))
+                        .weak()
+                        .small(),
+                );
+                if ticked < list.len() && ui.small_button("All").clicked() {
+                    for s in &list {
+                        if !selected.iter().any(|x| x == s.id) {
+                            selected.push(s.id.to_string());
+                        }
                     }
                     changed = true;
                 }
-            }
-        });
+                if ticked > 0 && ui.small_button("None").clicked() {
+                    selected.retain(|x| !list.iter().any(|s| s.id == x));
+                    changed = true;
+                }
+            });
+            ui.indent(group, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    for s in &list {
+                        let mut on = selected.iter().any(|x| x == s.id);
+                        let n = stats.get(s.id).map(|st| st.count).unwrap_or(0);
+                        if ui
+                            .checkbox(&mut on, format!("{}  ({n})", s.display_name()))
+                            .changed()
+                        {
+                            if on {
+                                selected.push(s.id.to_string());
+                            } else {
+                                selected.retain(|x| x != s.id);
+                            }
+                            changed = true;
+                        }
+                    }
+                });
+            });
+        }
         if selected.is_empty() {
             ui.colored_label(
                 warn_color(ui),
@@ -545,15 +585,25 @@ pub fn device_picker(
                 }
                 ui.separator();
             }
-            let mut brand = None;
+            // One heading per brand, even where the list keeps a brand's
+            // models apart by chip; unbranded devices go last under "Other".
+            let mut brands: Vec<&str> = Vec::new();
             for d in compat::DEVICES.iter().filter(|d| hit(d)) {
-                let b = if d.brand.is_empty() { "Other" } else { d.brand };
-                if brand != Some(b) {
-                    ui.label(RichText::new(b).weak().small());
-                    brand = Some(b);
+                if !brands.contains(&d.brand) {
+                    brands.push(d.brand);
                 }
-                if option(ui, d) {
-                    pick = Some(Some(d.id.to_string()));
+            }
+            if let Some(i) = brands.iter().position(|b| b.is_empty()) {
+                let other = brands.remove(i);
+                brands.push(other);
+            }
+            for b in brands {
+                let heading = if b.is_empty() { "Other" } else { b };
+                ui.label(RichText::new(heading).weak().small());
+                for d in compat::DEVICES.iter().filter(|d| d.brand == b && hit(d)) {
+                    if option(ui, d) {
+                        pick = Some(Some(d.id.to_string()));
+                    }
                 }
             }
             if let Some(p) = pick {
