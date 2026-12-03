@@ -239,6 +239,30 @@ fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// What emptying the Trash did.
+#[derive(Debug, Clone, Default)]
+pub struct EmptyTrash {
+    pub deleted: usize,
+    /// Games left in the Trash because a file couldn't be deleted.
+    pub kept: usize,
+    /// The first few files that couldn't be deleted, with why.
+    pub failed: Vec<String>,
+}
+
+/// Remove empty folders under `dir`, keeping `dir` itself.
+fn remove_empty_dirs(dir: &Path) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            remove_empty_dirs(&p);
+            let _ = fs::remove_dir(&p); // only succeeds when empty
+        }
+    }
+}
+
 pub fn remove_path(p: &Path) -> std::io::Result<()> {
     if p.is_dir() {
         fs::remove_dir_all(p)
@@ -865,14 +889,66 @@ impl Library {
     }
 
     pub fn empty_trash(&self) -> Result<usize> {
+        Ok(self.empty_trash_with(&crate::progress::Silent)?.deleted)
+    }
+
+    /// Permanently delete everything in the Trash, reporting progress. The
+    /// library forgets games in batches, each in one transaction: one at a
+    /// time took minutes for a big Trash. Only files inside the trash folder
+    /// are ever deleted. Stopping keeps what's left in the Trash.
+    pub fn empty_trash_with(&self, rep: &dyn crate::progress::Reporter) -> Result<EmptyTrash> {
         let trashed = self.roms(&[], "trashed")?;
-        for r in &trashed {
-            for f in &r.files {
-                let _ = remove_path(&self.root.join(f));
+        let trash = self.root.join("trash");
+        let n = trashed.len();
+        let mut out = EmptyTrash::default();
+        let mut gone: Vec<i64> = Vec::new();
+        let forget = |ids: &mut Vec<i64>| -> Result<()> {
+            if ids.is_empty() {
+                return Ok(());
             }
-            self.db.execute("DELETE FROM roms WHERE id = ?1", [r.id])?;
+            let tx = self.db.unchecked_transaction()?;
+            {
+                let mut st = tx.prepare_cached("DELETE FROM roms WHERE id = ?1")?;
+                for id in ids.iter() {
+                    st.execute([id])?;
+                }
+            }
+            tx.commit()?;
+            ids.clear();
+            Ok(())
+        };
+        for (i, r) in trashed.iter().enumerate() {
+            if rep.cancelled() {
+                break;
+            }
+            rep.progress(i, n, &r.stem);
+            let mut left = false;
+            for f in &r.files {
+                let p = self.root.join(f);
+                if !p.starts_with(&trash) || !p.exists() {
+                    continue;
+                }
+                if let Err(e) = remove_path(&p) {
+                    left = true;
+                    if out.failed.len() < 20 {
+                        out.failed.push(format!("{}: {e}", p.display()));
+                    }
+                }
+            }
+            if left {
+                out.kept += 1;
+                continue;
+            }
+            gone.push(r.id);
+            out.deleted += 1;
+            if gone.len() >= 200 {
+                forget(&mut gone)?;
+            }
         }
-        Ok(trashed.len())
+        forget(&mut gone)?;
+        rep.progress(n, n, "Tidying the trash folder…");
+        remove_empty_dirs(&trash);
+        Ok(out)
     }
 
     /// Move a ROM to another system and/or give it a new file name stem,

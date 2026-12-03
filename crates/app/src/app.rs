@@ -234,6 +234,20 @@ impl RomApp {
                 self.reload();
                 self.artwork.result = Some(r);
             }
+            Some(JobOutput::EmptiedTrash(r)) => {
+                self.reload();
+                if r.kept == 0 {
+                    self.notify(format!("Deleted {} ROM(s) for good.", r.deleted));
+                } else {
+                    self.notify_err(format!(
+                        "Deleted {} ROM(s); {} couldn't be deleted and are still in the Trash \
+                         (is a file open somewhere?). First: {}",
+                        r.deleted,
+                        r.kept,
+                        r.failed.first().map(String::as_str).unwrap_or("")
+                    ));
+                }
+            }
             Some(JobOutput::Trashed(n)) => {
                 self.reload();
                 self.clean.results = None;
@@ -723,16 +737,18 @@ impl RomApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui
-                    .button(RichText::new("Delete permanently").color(Color32::WHITE))
+                    .add_enabled(
+                        !self.busy(),
+                        egui::Button::new(
+                            RichText::new("Delete permanently").color(Color32::WHITE),
+                        ),
+                    )
                     .on_hover_text("Delete the files from disk")
                     .clicked()
                 {
-                    if let Some(lib) = &self.lib {
-                        match lib.empty_trash() {
-                            Ok(k) => self.notice = Some((format!("Deleted {k} ROM(s)."), false)),
-                            Err(e) => self.notice = Some((e.to_string(), true)),
-                        }
-                    }
+                    // In the background, with progress: a big Trash used to
+                    // freeze the window until it was done.
+                    self.start_empty_trash(ui.ctx());
                     self.clean.confirm_empty_trash = false;
                 }
                 if ui.button("Cancel").clicked() {

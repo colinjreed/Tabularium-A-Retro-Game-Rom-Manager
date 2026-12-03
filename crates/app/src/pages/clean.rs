@@ -1086,6 +1086,21 @@ impl RomApp {
             JobOutput::Trashed(n)
         }));
     }
+
+    /// Empty the Trash in the background.
+    pub(crate) fn start_empty_trash(&mut self, ctx: &egui::Context) {
+        let Some(root) = self.library_root() else {
+            return;
+        };
+        self.job = Some(Job::spawn(
+            "Emptying the Trash",
+            ctx,
+            move |rep| match Library::open(&root).and_then(|lib| lib.empty_trash_with(rep)) {
+                Ok(r) => JobOutput::EmptiedTrash(r),
+                Err(e) => JobOutput::Error(e.to_string()),
+            },
+        ));
+    }
 }
 
 /// The kind of reason a ROM is removed, without the game it names:
