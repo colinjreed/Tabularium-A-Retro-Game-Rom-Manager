@@ -17,6 +17,8 @@ pub enum JobOutput {
     },
     Scrape(ScrapeReport),
     Trashed(usize),
+    /// The Trash emptied for good.
+    EmptiedTrash(tabularium_core::library::EmptyTrash),
     Export {
         report: ExportReport,
         dest: PathBuf,

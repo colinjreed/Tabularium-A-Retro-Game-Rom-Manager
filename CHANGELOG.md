@@ -3,6 +3,13 @@
 ## 0.2.13
 
 ### Fixed
+- **Emptying a big Trash froze the window** until it was done, which could
+  take minutes: each game was forgotten in its own database write. It now
+  runs in the background with a progress bar and can be stopped (what's
+  left stays in the Trash). It's much faster, only ever deletes files inside
+  the library's trash folder, and tidies away the empty folders. Games
+  whose files can't be deleted (open in another program) stay in the Trash,
+  and you're told which.
 - **Tidy up's results panel could cover the whole window** after finding
   duplicates, and snapped back when dragged smaller. Long names pushed it
   wider than the window. Long names and reasons are now shortened (hover

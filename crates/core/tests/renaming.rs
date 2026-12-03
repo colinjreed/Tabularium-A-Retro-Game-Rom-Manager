@@ -375,3 +375,34 @@ fn trashing_never_overwrites_and_lost_files_come_back() {
         (0, vec!["Columns".to_string()])
     );
 }
+
+#[test]
+fn emptying_the_trash_deletes_only_trashed_games() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    for i in 0..450 {
+        write(
+            &src.join(format!("Game {i}.md")),
+            format!("game {i}").as_bytes(),
+        );
+    }
+    let lib = Library::create(&tmp.path().join("lib")).unwrap();
+    import(&lib, &[src], &ImportOptions::default(), &Silent).unwrap();
+    let all = lib.active().unwrap();
+    assert_eq!(all.len(), 450);
+    // Trash 420 (more than one batch); one lands in a numbered folder.
+    for r in all.iter().take(420) {
+        lib.trash(r, "test").unwrap();
+    }
+    let rep = lib.empty_trash_with(&Silent).unwrap();
+    assert_eq!(rep.deleted, 420);
+    assert_eq!(rep.kept, 0);
+    assert!(lib.roms(&[], "trashed").unwrap().is_empty());
+    assert_eq!(lib.active().unwrap().len(), 30);
+    for r in lib.active().unwrap() {
+        assert!(lib.root.join(&r.path).exists(), "{}", r.path);
+    }
+    // The trash folder is left empty, its system folders tidied away.
+    let left: Vec<_> = fs::read_dir(lib.root.join("trash")).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
