@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.13
+
+### Fixed
+- **Tidy up's results panel could cover the whole window** after finding
+  duplicates, and snapped back when dragged smaller. Long names pushed it
+  wider than the window. Long names and reasons are now shortened (hover
+  for the full text), and side panels (Tidy up, SD cards, Library details)
+  can be resized freely but always leave room for the page.
+
 ## 0.2.12
 
 ### New

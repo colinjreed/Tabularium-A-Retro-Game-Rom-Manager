@@ -226,6 +226,7 @@ impl RomApp {
             egui::Panel::right("rom-detail")
                 .resizable(true)
                 .default_size(310.0)
+                .max_size(widgets::side_panel_max(ui))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         if chosen.len() == 1 {

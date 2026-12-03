@@ -81,6 +81,7 @@ impl RomApp {
             egui::Panel::right("clean-results")
                 .resizable(true)
                 .default_size(420.0)
+                .max_size(widgets::side_panel_max(ui))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("clean-res")
@@ -594,27 +595,20 @@ impl RomApp {
             });
             ui.separator();
             if let Some(rep) = &self.clean.rename {
-                egui::Grid::new("rename-list")
-                    .striped(true)
-                    .num_columns(1)
-                    .show(ui, |ui| {
-                        for c in rep.changes.iter().take(3000) {
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(&c.rom.stem).weak());
-                                let arrow = if c.new_system != c.rom.system {
-                                    format!(
-                                        "> {}  (to {})",
-                                        c.new_stem,
-                                        systems::name_of(&c.new_system)
-                                    )
-                                } else {
-                                    format!("> {}", c.new_stem)
-                                };
-                                ui.label(arrow);
-                            });
-                            ui.end_row();
-                        }
-                    });
+                // Rows that shorten long names (full name on hover): a grid
+                // never wraps, so one long name made the panel cover the page.
+                for c in rep.changes.iter().take(3000) {
+                    ui.add(egui::Label::new(RichText::new(&c.rom.stem).weak()).truncate())
+                        .on_hover_text(&c.rom.stem);
+                    let arrow = if c.new_system != c.rom.system {
+                        format!("> {}  (to {})", c.new_stem, systems::name_of(&c.new_system))
+                    } else {
+                        format!("> {}", c.new_stem)
+                    };
+                    ui.add(egui::Label::new(&arrow).truncate())
+                        .on_hover_text(&arrow);
+                    ui.add_space(4.0);
+                }
             }
             return;
         }
@@ -676,17 +670,18 @@ impl RomApp {
         }
         ui.separator();
         let results = self.clean.results.as_ref().unwrap();
-        egui::Grid::new("clean-list")
-            .striped(true)
-            .num_columns(2)
-            .show(ui, |ui| {
-                for r in results.iter().take(3000) {
-                    ui.label(&r.rom.stem)
-                        .on_hover_text(systems::name_of(&r.rom.system));
-                    ui.label(RichText::new(&r.reason).weak());
-                    ui.end_row();
-                }
-            });
+        // Name, then why, each cut to the panel's width (full text on hover).
+        for r in results.iter().take(3000) {
+            ui.add(egui::Label::new(&r.rom.stem).truncate())
+                .on_hover_text(format!(
+                    "{}\n{}",
+                    r.rom.stem,
+                    systems::name_of(&r.rom.system)
+                ));
+            ui.add(egui::Label::new(RichText::new(&r.reason).weak().small()).truncate())
+                .on_hover_text(&r.reason);
+            ui.add_space(4.0);
+        }
         if results.len() > 3000 {
             ui.label(format!("…and {} more", results.len() - 3000));
         }
@@ -974,42 +969,41 @@ impl RomApp {
             }
         });
         ui.separator();
-        egui::Grid::new("taken-names")
-            .striped(true)
-            .num_columns(1)
-            .show(ui, |ui| {
-                for c in list.iter().take(3000) {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(&c.change.rom.stem).weak());
-                        ui.label(format!("> {}", c.change.new_stem));
-                        let what = match &c.holder {
-                            None => "A file that isn't in the library has this name.".to_string(),
-                            Some(_) if c.same_content => {
-                                "Identical to the ROM that has the name.".to_string()
-                            }
-                            Some(_) if c.keeps_holder() => {
-                                "A different file has the name; merge keeps that one.".to_string()
-                            }
-                            Some(_) => "A different, unlisted file has the name; merge keeps \
-                                        this one, which matches the official list."
-                                .to_string(),
-                        };
-                        ui.label(RichText::new(what).small());
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(idle && c.holder.is_some(), egui::Button::new("Merge"))
-                                .clicked()
-                            {
-                                action = Some((vec![c.clone()], Resolution::Merge));
-                            }
-                            if ui.add_enabled(idle, egui::Button::new("Trash")).clicked() {
-                                action = Some((vec![c.clone()], Resolution::Trash));
-                            }
-                        });
-                    });
-                    ui.end_row();
+        // Plain rows, not a grid: a grid never wraps, so long names made this
+        // panel cover the whole window. Long names are shortened (hover for
+        // the full name) and the explanation wraps.
+        for c in list.iter().take(3000) {
+            let old = &c.change.rom.stem;
+            ui.add(egui::Label::new(RichText::new(old).weak()).truncate())
+                .on_hover_text(old);
+            let new = format!("> {}", c.change.new_stem);
+            ui.add(egui::Label::new(&new).truncate())
+                .on_hover_text(&new);
+            let what = match &c.holder {
+                None => "A file that isn't in the library has this name.",
+                Some(_) if c.same_content => "Identical to the ROM that has the name.",
+                Some(_) if c.keeps_holder() => {
+                    "A different file has the name; merge keeps that one."
+                }
+                Some(_) => {
+                    "A different, unlisted file has the name; merge keeps this one, which \
+                     matches the official list."
+                }
+            };
+            ui.add(egui::Label::new(RichText::new(what).small()).wrap());
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(idle && c.holder.is_some(), egui::Button::new("Merge"))
+                    .clicked()
+                {
+                    action = Some((vec![c.clone()], Resolution::Merge));
+                }
+                if ui.add_enabled(idle, egui::Button::new("Trash")).clicked() {
+                    action = Some((vec![c.clone()], Resolution::Trash));
                 }
             });
+            ui.separator();
+        }
         if let Some((list, how)) = action {
             if list.is_empty() {
                 self.clean.conflicts.clear();
