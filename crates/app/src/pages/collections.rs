@@ -657,28 +657,74 @@ impl RomApp {
             ui.spinner();
             return;
         };
-        let mut per: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
+        // One fold-out row per system: click it to see the games going on
+        // the card, A to Z.
+        let mut per: BTreeMap<&str, Vec<&tabularium_core::library::Rom>> = BTreeMap::new();
         for r in &sel.roms {
-            let e = per.entry(r.system.as_str()).or_default();
-            e.0 += 1;
-            e.1 += r.total_size;
+            per.entry(r.system.as_str()).or_default().push(r);
         }
-        egui::Grid::new("preview")
-            .num_columns(3)
-            .striped(true)
-            .spacing([10.0, 3.0])
-            .show(ui, |ui| {
-                for (sid, (n, b)) in &per {
-                    let folder = systems::get(sid)
-                        .map(|s| profile.rom_dir(s, &col.folder_overrides))
-                        .unwrap_or_default();
-                    ui.label(systems::name_of(sid))
-                        .on_hover_text(format!("{folder}/"));
-                    ui.label(format!("{n}"));
-                    ui.label(human_size(*b));
-                    ui.end_row();
-                }
+        for (sid, mut games) in per {
+            games.sort_by_cached_key(|r| r.display_name().to_lowercase());
+            let bytes: u64 = games.iter().map(|r| r.total_size).sum();
+            let folder = systems::get(sid)
+                .map(|s| profile.rom_dir(s, &col.folder_overrides))
+                .unwrap_or_default();
+            let id = ui.make_persistent_id(("card-preview-sys", sid));
+            // The whole row opens and closes the list, not just the arrow.
+            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                id,
+                false,
+            );
+            let row = ui
+                .horizontal(|ui| {
+                    state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+                    ui.label(systems::name_of(sid));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(human_size(bytes)).weak());
+                        ui.label(format!("{}", games.len()));
+                    });
+                })
+                .response;
+            let row = ui
+                .interact(row.rect, id.with("row"), egui::Sense::click())
+                .on_hover_text(format!("{folder}/ · click to list the games"));
+            if row.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if row.clicked() {
+                state.toggle(ui);
+            }
+            state.show_body_indented(&row, ui, |ui| {
+                let row_h = ui.text_style_height(&egui::TextStyle::Body) + 2.0;
+                egui::ScrollArea::vertical()
+                    .id_salt(("card-preview-games", sid))
+                    .max_height(280.0)
+                    .auto_shrink([false, true])
+                    .show_rows(ui, row_h, games.len(), |ui, rows| {
+                        for r in &games[rows] {
+                            // Size on the right first, so a long name is cut
+                            // short (full name on hover) rather than run into it.
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), row_h),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(human_size(r.total_size)).weak().small(),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.add(egui::Label::new(r.display_name()).truncate())
+                                                .on_hover_text(r.display_name());
+                                        },
+                                    );
+                                },
+                            );
+                        }
+                    });
             });
+        }
         ui.separator();
         ui.label(
             RichText::new(format!(

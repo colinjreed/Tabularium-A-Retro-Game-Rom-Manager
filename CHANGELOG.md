@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.12
+
+### New
+- **SD cards → What goes on the card:** click a system to see the games
+  going on the card, A to Z with their sizes. Long names are shortened;
+  hover for the full name.
+
 ## 0.2.11
 
 ### Fixed
