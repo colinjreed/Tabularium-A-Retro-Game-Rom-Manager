@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.11
+
+### Fixed
+- **SD cards → device list:** Anbernic handhelds were split across three
+  headings (by chip). Each brand now has one heading with all its models,
+  and unbranded devices are listed last under "Other".
+
 ## 0.2.10
 
 ### Fixed

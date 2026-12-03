@@ -545,15 +545,25 @@ pub fn device_picker(
                 }
                 ui.separator();
             }
-            let mut brand = None;
+            // One heading per brand, even where the list keeps a brand's
+            // models apart by chip; unbranded devices go last under "Other".
+            let mut brands: Vec<&str> = Vec::new();
             for d in compat::DEVICES.iter().filter(|d| hit(d)) {
-                let b = if d.brand.is_empty() { "Other" } else { d.brand };
-                if brand != Some(b) {
-                    ui.label(RichText::new(b).weak().small());
-                    brand = Some(b);
+                if !brands.contains(&d.brand) {
+                    brands.push(d.brand);
                 }
-                if option(ui, d) {
-                    pick = Some(Some(d.id.to_string()));
+            }
+            if let Some(i) = brands.iter().position(|b| b.is_empty()) {
+                let other = brands.remove(i);
+                brands.push(other);
+            }
+            for b in brands {
+                let heading = if b.is_empty() { "Other" } else { b };
+                ui.label(RichText::new(heading).weak().small());
+                for d in compat::DEVICES.iter().filter(|d| d.brand == b && hit(d)) {
+                    if option(ui, d) {
+                        pick = Some(Some(d.id.to_string()));
+                    }
                 }
             }
             if let Some(p) = pick {
