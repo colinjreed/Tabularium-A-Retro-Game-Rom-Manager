@@ -651,3 +651,10 @@ pub fn rating_chip(ui: &mut Ui, r: Rating) -> egui::Response {
         })
         .response
 }
+
+/// The widest a right-hand panel may get: wide content (long paths, long
+/// rows) used to push it over the whole window, snapping back after a drag.
+/// The page's main area always keeps at least this much room.
+pub fn side_panel_max(ui: &Ui) -> f32 {
+    (ui.available_width() - 360.0).max(260.0)
+}
