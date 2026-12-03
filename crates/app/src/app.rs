@@ -379,25 +379,33 @@ impl RomApp {
             Some(JobOutput::LostFiles(r)) => {
                 self.clean.missing_files = Some(r.missing.len());
                 self.reload();
-                let mut msg = if r.restored > 0 {
-                    format!(
-                        "Put back {} game(s) whose files were in the Trash.",
-                        r.restored
-                    )
+                let mut parts = vec![];
+                if r.restored > 0 {
+                    parts.push(format!("put back {} from the Trash", r.restored));
+                }
+                if r.found > 0 {
+                    parts.push(format!("found {} under new names", r.found));
+                }
+                let mut msg = if parts.is_empty() {
+                    String::new()
                 } else {
-                    "Every game's files are in place.".to_string()
+                    format!("Repair {}.", parts.join(" and "))
                 };
-                if !r.missing.is_empty() {
+                if r.missing.is_empty() {
+                    if msg.is_empty() {
+                        msg = "Every game's files are in place.".into();
+                    }
+                } else {
                     msg = format!(
-                        "{} {} game(s) still have missing files, e.g. {}.",
-                        if r.restored > 0 { msg.as_str() } else { "" },
-                        r.missing.len(),
-                        r.missing[0]
+                        "{msg} {} game(s) still have no files: they're listed on the right.",
+                        r.missing.len()
                     )
                     .trim()
                     .to_string();
                 }
                 self.notify(msg);
+                self.clean.confirm_forget = false;
+                self.clean.lost = Some(r).filter(|l| !l.missing.is_empty());
             }
             Some(JobOutput::Resolved(r)) => {
                 self.reload();

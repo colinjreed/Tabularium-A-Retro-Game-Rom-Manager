@@ -3,6 +3,20 @@
 ## 0.2.13
 
 ### Fixed
+- **Thousands of games could show up with missing files after fixing
+  names or merging.** Those jobs recorded their changes only at the very
+  end, while the files were renamed as they went, so an error or closing
+  the app part way through left the files with their new names and the
+  library still expecting the old ones. Each rename and merge is now
+  recorded as it happens.
+- **Repair finds those files.** Besides looking in the Trash, it now finds
+  a game's file under a new name in the library (same size, and the same
+  checksum where the game has one) and points the game at it.
+- **Games Repair can't find are listed**, with **Remove them from the
+  library** to clear them out (no files are touched); import copies you
+  have elsewhere to bring them back.
+- Renaming a game that has several files (a sheet and its tracks) kept
+  only the main file in the library's list; it now keeps them all.
 - **Emptying a big Trash froze the window** until it was done, which could
   take minutes: each game was forgotten in its own database write. It now
   runs in the background with a progress bar and can be stopped (what's

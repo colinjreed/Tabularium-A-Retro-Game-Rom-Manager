@@ -211,7 +211,10 @@ pub fn fix_library(
         }
     }
     if apply {
-        lib.begin()?;
+        // No transaction around this: each rename moves a file on disk at
+        // once, so it's recorded at once too. Inside one long transaction an
+        // error or quitting part way undid every record while the files kept
+        // their new names, and those games showed up as missing.
         let n = report.changes.len();
         for (i, c) in report.changes.iter().enumerate() {
             rep.progress(i, n, &c.new_stem);
@@ -219,7 +222,9 @@ pub fn fix_library(
                 Ok(true) => report.applied += 1,
                 Ok(false) => {
                     let holder = lib
-                        .find_by_path(&lib.target_path(&c.rom, &c.new_system, &c.new_stem))?
+                        .find_by_path(&lib.target_path(&c.rom, &c.new_system, &c.new_stem))
+                        .ok()
+                        .flatten()
                         .filter(|h| h.id != c.rom.id);
                     let same_content = holder
                         .as_ref()
@@ -233,7 +238,6 @@ pub fn fix_library(
                 Err(e) => report.errors.push(format!("{}: {e}", c.rom.stem)),
             }
         }
-        lib.commit()?;
     }
     rep.progress(1, 1, "Done");
     Ok(report)
@@ -267,7 +271,8 @@ pub fn resolve_conflicts(
     rep: &dyn Reporter,
 ) -> Result<ResolveReport> {
     let mut out = ResolveReport::default();
-    lib.begin()?;
+    // Each merge moves files, so each is recorded as it happens (see
+    // `fix_library`): no transaction around the whole run.
     let n = conflicts.len();
     for (i, c) in conflicts.iter().enumerate() {
         if rep.cancelled() {
@@ -286,7 +291,6 @@ pub fn resolve_conflicts(
             Err(e) => out.errors.push(format!("{}: {e}", c.change.rom.stem)),
         }
     }
-    lib.commit()?;
     rep.progress(1, 1, "Done");
     Ok(out)
 }

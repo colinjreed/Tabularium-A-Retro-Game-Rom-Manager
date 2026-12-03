@@ -169,8 +169,13 @@ pub struct SystemStats {
 pub struct LostFiles {
     /// Games whose files were found in the trash and put back.
     pub restored: usize,
+    /// Games found under another name (their file had been renamed) and
+    /// pointed at it.
+    pub found: usize,
     /// Games whose files are still missing.
     pub missing: Vec<String>,
+    /// Their ids, in the same order.
+    pub missing_ids: Vec<i64>,
 }
 
 pub struct Library {
@@ -953,6 +958,47 @@ impl Library {
 
     /// Move a ROM to another system and/or give it a new file name stem,
     /// renaming its artwork too. Returns false if the target name is taken.
+    /// Record where a game's files are and the name that goes with them.
+    fn set_location(&self, id: i64, system: &str, files: &[String], stem: &str) -> Result<()> {
+        let p = naming::parse(stem);
+        let flags: Vec<&String> = p.flags.iter().collect();
+        self.db.execute(
+            "UPDATE roms SET system=?1, path=?2, files=?3, stem=?4, title=?5, key=?6, regions=?7, languages=?8, \
+             revision=?9, disc=?10, flags=?11, verified=?12 WHERE id=?13",
+            params![
+                system,
+                files[0],
+                serde_json::to_string(files).unwrap(),
+                stem,
+                p.title,
+                p.key,
+                serde_json::to_string(&p.regions).unwrap(),
+                serde_json::to_string(&p.languages).unwrap(),
+                serde_json::to_string(&p.revision).unwrap(),
+                p.disc.map(|d| d as i64),
+                serde_json::to_string(&flags).unwrap(),
+                p.verified as i64,
+                id
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Remove games from the library without touching any files (for games
+    /// whose files are gone). Returns how many were removed.
+    pub fn forget(&self, ids: &[i64]) -> Result<usize> {
+        let tx = self.db.unchecked_transaction()?;
+        let mut n = 0;
+        {
+            let mut st = tx.prepare_cached("DELETE FROM roms WHERE id = ?1")?;
+            for id in ids {
+                n += st.execute([id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
     pub fn relocate_rom(&self, rom: &Rom, system: &str, new_stem: &str) -> Result<bool> {
         let new_stem = naming::safe_filename(new_stem);
         let src = self.root.join(&rom.path);
@@ -976,32 +1022,16 @@ impl Library {
         } else {
             move_file(&src, &dest)?;
         }
-        let p = naming::parse(&new_stem);
         let rel_main = rel(&self.root, &dest);
-        let flags: Vec<&String> = p.flags.iter().collect();
-        let res = self.db.execute(
-            "UPDATE roms SET system=?1, path=?2, files=?3, stem=?4, title=?5, key=?6, regions=?7, languages=?8, \
-             revision=?9, disc=?10, flags=?11, verified=?12 WHERE id=?13",
-            params![
-                system,
-                rel_main,
-                serde_json::to_string(&vec![rel_main.clone()]).unwrap(),
-                new_stem,
-                p.title,
-                p.key,
-                serde_json::to_string(&p.regions).unwrap(),
-                serde_json::to_string(&p.languages).unwrap(),
-                serde_json::to_string(&p.revision).unwrap(),
-                p.disc.map(|d| d as i64),
-                serde_json::to_string(&flags).unwrap(),
-                p.verified as i64,
-                rom.id
-            ],
-        );
+        // A game with more files (a sheet and its tracks) keeps them listed:
+        // only the main file is renamed.
+        let mut files = vec![rel_main.clone()];
+        files.extend(rom.files.iter().skip(1).cloned());
+        let res = self.set_location(rom.id, system, &files, &new_stem);
         if let Err(e) = res {
             // Put the file back so it matches the database.
             let _ = move_file(&dest, &src);
-            return Err(e.into());
+            return Err(e);
         }
         // Rename cached artwork to match.
         for (kind, path) in self.media(rom.id)? {
@@ -1043,6 +1073,7 @@ impl Library {
             }
         }
         let trash = self.root.join("trash");
+        let mut still: Vec<&Rom> = vec![];
         for (i, r) in lost.iter().enumerate() {
             rep.progress(i, lost.len(), &r.stem);
             let sys_trash = trash.join(&r.system);
@@ -1073,7 +1104,7 @@ impl Library {
                 }
             });
             let Some(d) = found else {
-                out.missing.push(r.stem.clone());
+                still.push(r);
                 continue;
             };
             let mut ok = true;
@@ -1092,11 +1123,135 @@ impl Library {
             if ok {
                 out.restored += 1;
             } else {
-                out.missing.push(r.stem.clone());
+                still.push(r);
             }
+        }
+        if !still.is_empty() && !rep.cancelled() {
+            self.find_renamed(&mut still, &mut out, rep)?;
+        }
+        for r in &still {
+            out.missing.push(r.stem.clone());
+            out.missing_ids.push(r.id);
         }
         rep.progress(1, 1, "Done");
         Ok(out)
+    }
+
+    /// Second look for games whose files are missing: a file under `roms/`
+    /// that no game claims, with the same size (and checksum, where the game
+    /// has one) is the game's file under another name. That's what a rename
+    /// left behind when an earlier version lost the database's record of it.
+    /// Games found are pointed at their file and taken out of `lost`.
+    fn find_renamed(
+        &self,
+        lost: &mut Vec<&Rom>,
+        out: &mut LostFiles,
+        rep: &dyn crate::progress::Reporter,
+    ) -> Result<()> {
+        rep.progress(0, 1, "Looking for renamed files…");
+        let mut claimed: std::collections::HashSet<String> = std::collections::HashSet::new();
+        {
+            let mut st = self.db.prepare("SELECT files FROM roms")?;
+            let rows = st.query_map([], |row| row.get::<_, String>(0))?;
+            for f in rows.flatten() {
+                for p in serde_json::from_str::<Vec<String>>(&f).unwrap_or_default() {
+                    claimed.insert(p.to_lowercase());
+                }
+            }
+        }
+        // Unclaimed files by size.
+        let mut by_size: std::collections::HashMap<u64, Vec<PathBuf>> =
+            std::collections::HashMap::new();
+        for e in walkdir::WalkDir::new(self.root.join("roms"))
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+        {
+            let relp = rel(&self.root, e.path());
+            if claimed.contains(&relp.to_lowercase()) {
+                continue;
+            }
+            if let Ok(m) = e.metadata() {
+                by_size
+                    .entry(m.len())
+                    .or_default()
+                    .push(e.path().to_path_buf());
+            }
+        }
+        if by_size.is_empty() {
+            return Ok(());
+        }
+        let ext_of = |p: &Path| {
+            p.extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        };
+        let n = lost.len();
+        let mut found_ids = std::collections::HashSet::new();
+        for (i, r) in lost.iter().enumerate() {
+            if rep.cancelled() {
+                break;
+            }
+            if i % 50 == 0 {
+                rep.progress(i, n, "Looking for renamed files…");
+            }
+            // The main file's size: the game's size less its other files,
+            // which must all be where the library expects them.
+            let mut size = r.total_size;
+            let mut others_ok = true;
+            for f in r.files.iter().skip(1) {
+                let p = self.root.join(f);
+                if p.exists() {
+                    size = size.saturating_sub(path_size(&p));
+                } else {
+                    others_ok = false;
+                }
+            }
+            if !others_ok {
+                continue;
+            }
+            let want_ext = ext_of(Path::new(&r.path));
+            let Some(cands) = by_size.get_mut(&size) else {
+                continue;
+            };
+            let same_ext: Vec<usize> = (0..cands.len())
+                .filter(|&k| ext_of(&cands[k]) == want_ext)
+                .collect();
+            // With a checksum, the file must match it. Without one (or for a
+            // disc game, checksummed by its tracks), only a single file of
+            // that size and type will do.
+            let pick = match &r.crc {
+                Some(want) if r.files.len() == 1 => same_ext.iter().copied().find(|&k| {
+                    crate::hashing::content_crc(&cands[k])
+                        .is_ok_and(|(got, _)| want.eq_ignore_ascii_case(&got))
+                }),
+                _ if same_ext.len() == 1 => Some(same_ext[0]),
+                _ => None,
+            };
+            let Some(k) = pick else {
+                continue;
+            };
+            let file = cands.swap_remove(k);
+            let relp = rel(&self.root, &file);
+            // Its system is the folder it's in: roms/<system>/...
+            let system = relp
+                .strip_prefix("roms/")
+                .and_then(|x| x.split('/').next())
+                .filter(|sys| crate::systems::get(sys).is_some())
+                .unwrap_or(&r.system)
+                .to_string();
+            let stem = file
+                .file_stem()
+                .map(|x| x.to_string_lossy().to_string())
+                .unwrap_or_else(|| r.stem.clone());
+            let mut files = vec![relp];
+            files.extend(r.files.iter().skip(1).cloned());
+            self.set_location(r.id, &system, &files, &stem)?;
+            out.found += 1;
+            found_ids.insert(r.id);
+        }
+        lost.retain(|r| !found_ids.contains(&r.id));
+        Ok(())
     }
 
     /// Where `relocate_rom` would put this ROM, relative to the library root.
