@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.13
+
+### Fixed
+- **Artwork didn't show on Windows**, only a red warning triangle: the
+  picture's location was passed in a form the image loader read as a
+  network server named "C:". Box art shows again; nothing needs
+  downloading.
+
 ## 0.2.12
 
 ### New
