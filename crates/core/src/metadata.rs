@@ -146,7 +146,10 @@ pub fn enrich(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Result<()> 
     if !scumm.is_empty() {
         identify_scummvm(lib, Some(fetch), rep)?;
     }
-    enrich_genres(lib, fetch, rep)?;
+    // A missing genre list mustn't fail an import.
+    if let Err(e) = enrich_genres(lib, fetch, rep) {
+        rep.log(e.to_string());
+    }
     Ok(())
 }
 
@@ -302,7 +305,14 @@ fn cached<T: serde::Serialize + serde::de::DeserializeOwned>(
 fn genre_map(cache: &Path, system: &str, fetch: &Fetcher) -> Option<GenreMap> {
     let url = genre_url(system)?;
     let path = cache.join("genre").join(format!("{system}.v2.json"));
-    cached(&path, &url, fetch, parse_genre_dat)
+    cached(&path, &url, fetch, parse_genre_dat).or_else(|| {
+        // An older app's copy: by checksum only, but better than nothing.
+        let old = fs::read(cache.join("genre").join(format!("{system}.json"))).ok()?;
+        Some(GenreMap {
+            crc: serde_json::from_slice(&old).ok()?,
+            name: HashMap::new(),
+        })
+    })
 }
 
 /// Fill in genres for ROMs that don't have one yet. Returns how many were found.
@@ -392,6 +402,7 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
     }
     let mut found = 0;
     let mut catver: Option<Option<HashMap<String, String>>> = None;
+    let mut failed = 0;
     for (sys, list) in by_sys {
         if rep.cancelled() {
             break;
@@ -411,7 +422,11 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
                     parse_catver,
                 )
             });
-            let Some(map) = map else { continue };
+            let Some(map) = map else {
+                rep.log("Couldn't download MAME's category list; try again later.".into());
+                failed += 1;
+                continue;
+            };
             lib.begin()?;
             for r in list {
                 let set = crate::naming::strip_copy_number(&r.stem)
@@ -425,7 +440,15 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
             lib.commit()?;
             continue;
         }
+        if genre_url(&sys).is_none() {
+            continue;
+        }
         let Some(map) = genre_map(&cache, &sys, fetch) else {
+            rep.log(format!(
+                "Couldn't download the genre list for {}; try again later.",
+                systems::name_of(&sys)
+            ));
+            failed += 1;
             continue;
         };
         lib.begin()?;
@@ -443,6 +466,11 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
     }
     if found > 0 {
         rep.log(format!("Found genres for {found} game(s)."));
+    }
+    if found == 0 && failed > 0 {
+        return Err(crate::Error::Other(format!(
+            "Couldn't download the genre lists ({failed} system(s)). Check the internet connection and try again."
+        )));
     }
     Ok(found)
 }

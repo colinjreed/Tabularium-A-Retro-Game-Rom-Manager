@@ -133,6 +133,12 @@ impl RomApp {
             if let Some(s) = &r.stopped {
                 ui.colored_label(crate::widgets::err_color(ui), format!("Stopped: {s}"));
             }
+            for (_, why) in &r.dropped {
+                ui.colored_label(
+                    crate::widgets::warn_color(ui),
+                    format!("{why} The other sources carried on."),
+                );
+            }
             if r.cancelled {
                 ui.colored_label(
                     crate::widgets::warn_color(ui),
