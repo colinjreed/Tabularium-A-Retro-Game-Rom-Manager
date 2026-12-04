@@ -12,6 +12,9 @@ pub struct ScrapeReport {
     pub skipped: usize,
     pub missing_list: Vec<String>,
     pub stopped: Option<String>,
+    /// Sources that stopped partway (e.g. quota used up) while the others
+    /// carried on: (source, why).
+    pub dropped: Vec<(String, String)>,
     pub cancelled: bool,
 }
 
@@ -42,6 +45,8 @@ pub fn scrape_library(
     for kind in kinds {
         have.insert(kind.as_str(), lib.roms_with_media_on_disk(kind)?);
     }
+    // Sources that have stopped answering (quota used up, bad login).
+    let mut dropped = vec![false; scrapers.len()];
     for (i, rom) in roms.iter().enumerate() {
         if rep.cancelled() {
             out.cancelled = true;
@@ -58,8 +63,8 @@ pub fn scrape_library(
             }
             let mut got: Option<(Vec<u8>, &'static str)> = None;
             let mut transient = false;
-            for sc in scrapers.iter_mut() {
-                if !sc.kinds().contains(&kind.as_str()) {
+            for (n, sc) in scrapers.iter_mut().enumerate() {
+                if dropped[n] || !sc.kinds().contains(&kind.as_str()) {
                     continue;
                 }
                 match sc.fetch(rom, system, kind) {
@@ -69,9 +74,17 @@ pub fn scrape_library(
                     }
                     Ok(None) => {}
                     Err(ScrapeError::Fatal(msg)) => {
-                        rep.log(format!("Stopping: {msg}"));
-                        out.stopped = Some(msg);
-                        return Ok(out);
+                        // Carry on with the other sources; stop only when
+                        // none is left.
+                        dropped[n] = true;
+                        transient = true;
+                        if dropped.iter().all(|d| *d) {
+                            rep.log(format!("Stopping: {msg}"));
+                            out.stopped = Some(msg);
+                            return Ok(out);
+                        }
+                        out.dropped.push((sc.name().to_string(), msg.clone()));
+                        rep.log(format!("{}: {msg} Carrying on without it.", sc.name()));
                     }
                     Err(ScrapeError::Skip(msg)) => {
                         transient = true;

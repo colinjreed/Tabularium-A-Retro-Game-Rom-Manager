@@ -1,9 +1,9 @@
 //! Minimal blocking HTTP client used by the scrapers.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use ureq::tls::{RootCerts, TlsConfig};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,16 +52,32 @@ fn host_of(url: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Hosts that failed at the network level this session; skipped afterwards
-/// so one unreachable mirror doesn't slow down every request.
-fn dead_hosts() -> &'static Mutex<HashSet<String>> {
-    static DEAD: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    DEAD.get_or_init(|| Mutex::new(HashSet::new()))
+/// Hosts that just failed at the network level, and when. They're skipped
+/// for a short while so one unreachable mirror doesn't slow every request
+/// down, then tried again: a blip during a long run shouldn't cut a host
+/// off until the app is restarted.
+fn dead_hosts() -> &'static Mutex<HashMap<String, Instant>> {
+    static DEAD: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    DEAD.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+const DEAD_FOR: Duration = Duration::from_secs(60);
+
+fn is_dead(host: &str) -> bool {
+    let mut dead = dead_hosts().lock().unwrap();
+    match dead.get(host) {
+        Some(t) if t.elapsed() < DEAD_FOR => true,
+        Some(_) => {
+            dead.remove(host);
+            false
+        }
+        None => false,
+    }
 }
 
 pub fn get(url: &str) -> Result<Option<Vec<u8>>, HttpError> {
     let host = host_of(url);
-    if dead_hosts().lock().unwrap().contains(&host) {
+    if is_dead(&host) {
         return Err(HttpError::Transport(format!("{host} is unreachable")));
     }
     let mut last = HttpError::Transport("no attempt".into());
@@ -100,7 +116,7 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>, HttpError> {
         }
     }
     if transport_failures >= 2 {
-        dead_hosts().lock().unwrap().insert(host);
+        dead_hosts().lock().unwrap().insert(host, Instant::now());
     }
     Err(last)
 }

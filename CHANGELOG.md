@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.15
+
+### Fixed
+- **Reaching the ScreenScraper quota stopped all artwork downloads,**
+  including the free libretro images. Now ScreenScraper is set aside for
+  the rest of the run and the other sources carry on.
+- **Genre lookup found nothing after a long artwork run:** a site that
+  failed twice was skipped until the app was restarted, so the genre lists
+  couldn't be downloaded. Now it's tried again after a minute, and a list
+  that can't be downloaded is reported instead of finding no genres.
+
 ## 0.2.14
 
 ### Fixed
