@@ -401,3 +401,70 @@ fn demo_library() {
     };
     import(&lib, &[src], &opts, &Silent).unwrap();
 }
+
+#[test]
+fn arcade_copy_numbers_come_off() {
+    use tabularium_core::rename::{fix_library, Resolution};
+    assert_eq!(
+        tabularium_core::naming::strip_copy_number("1943kai (2)").as_deref(),
+        Some("1943kai")
+    );
+    assert_eq!(
+        tabularium_core::naming::strip_copy_number("1943kai - Copy").as_deref(),
+        Some("1943kai")
+    );
+    assert_eq!(tabularium_core::naming::strip_copy_number("1943kai"), None);
+    // A full title with a number in brackets isn't a set name.
+    assert_eq!(
+        tabularium_core::naming::strip_copy_number("Street Fighter (2)"),
+        None
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    // A copy is imported under its set name.
+    zip_with(
+        &src.join("cps2/ssf2t (2).zip"),
+        &[("sfxe.03c", b"e"), ("sfxe.04a", b"f")],
+    );
+    let lib = Library::create(&tmp.path().join("lib")).unwrap();
+    import(&lib, &[src], &ImportOptions::default(), &Silent).unwrap();
+    let roms = lib.active().unwrap();
+    assert_eq!(roms.len(), 1);
+    assert_eq!(roms[0].stem, "ssf2t");
+    assert!(roms[0].path.ends_with("/ssf2t.zip"), "{}", roms[0].path);
+
+    // One already in the library with a copy number gets it taken off.
+    assert!(lib.relocate_rom(&roms[0], "cps2", "ssf2t (2)").unwrap());
+    let report = fix_library(&lib, None, false, true, &Silent).unwrap();
+    assert_eq!(report.applied, 1, "{:?}", report.errors);
+    let r = &lib.active().unwrap()[0];
+    assert_eq!(r.stem, "ssf2t");
+    assert!(lib.root.join(&r.path).exists());
+
+    // When the bare name is taken, it's offered as a duplicate instead.
+    let more = tmp.path().join("more");
+    zip_with(
+        &more.join("cps2/x/ssf2t.zip"),
+        &[("sfxe.03c", b"z"), ("sfxe.04a", b"y")],
+    );
+    import(&lib, &[more], &ImportOptions::default(), &Silent).unwrap();
+    let second = lib
+        .active()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.stem != "ssf2t")
+        .expect("the second copy was kept under another name");
+    assert!(lib.relocate_rom(&second, "cps2", "ssf2t (3)").unwrap());
+    let report = fix_library(&lib, None, false, true, &Silent).unwrap();
+    assert_eq!(report.conflicts.len(), 1);
+    let res = tabularium_core::rename::resolve_conflicts(
+        &lib,
+        &report.conflicts,
+        Resolution::Trash,
+        &Silent,
+    )
+    .unwrap();
+    assert_eq!(res.trashed, 1);
+    assert_eq!(lib.active().unwrap().len(), 1);
+}

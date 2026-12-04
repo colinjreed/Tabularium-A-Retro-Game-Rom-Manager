@@ -488,6 +488,13 @@ impl RomApp {
                 }
                 Err(e) => r.errors.push(format!("Names: {e}")),
             }
+            match tabularium_core::metadata::fill_arcade_names(&lib, &fetch, rep) {
+                Ok(n) if n > 0 => r
+                    .done
+                    .push(format!("Gave {n} arcade game(s) their full name")),
+                Ok(_) => {}
+                Err(e) => r.errors.push(format!("Arcade names: {e}")),
+            }
             match tabularium_core::metadata::identify_scummvm(&lib, Some(&fetch), rep) {
                 Ok((found, _)) if found > 0 => r.done.push(format!("Found {found} ScummVM ID(s)")),
                 Ok(_) => {}
@@ -1157,7 +1164,13 @@ impl RomApp {
                 tabularium_core::metadata::cache_dir(&lib),
                 tabularium_core::http::default_fetcher(),
             );
-            match tabularium_core::rename::fix_library(&lib, Some(&mut dats), true, apply, rep) {
+            let res = tabularium_core::rename::fix_library(&lib, Some(&mut dats), true, apply, rep);
+            if apply {
+                // Arcade games just freed of a copy number can now be named.
+                let fetch = tabularium_core::http::default_fetcher();
+                let _ = tabularium_core::metadata::fill_arcade_names(&lib, &fetch, rep);
+            }
+            match res {
                 Ok(report) => JobOutput::Rename {
                     report,
                     applied: apply,

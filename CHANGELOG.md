@@ -7,6 +7,14 @@
   picture's location was passed in a form the image loader read as a
   network server named "C:". Box art shows again; nothing needs
   downloading.
+- **Arcade games named like "1943kai (2)"** (a copy number Windows adds
+  when copying a file next to one of the same name) couldn't be found by
+  emulators, which need the bare set name, and didn't get their full title.
+  Fix names (and Fix all) now takes the copy number off; if the bare name
+  is already taken, the game is listed with the other taken names to merge
+  or trash. New imports come in without it.
+- **Arcade full titles** ("1943 Kai: Midway Kaisen (Japan)") are now filled
+  in by Fix all and Fix names too, not only when importing.
 
 ## 0.2.12
 
