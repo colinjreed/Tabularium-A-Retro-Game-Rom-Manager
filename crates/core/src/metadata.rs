@@ -129,10 +129,9 @@ pub fn guess_scummvm_id(ids: &HashMap<String, String>, title: &str) -> Option<St
 /// downloading the name lists if needed. Network problems are logged, not fatal.
 pub fn enrich(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Result<()> {
     let roms = lib.active()?;
-    let arcade: Vec<_> = roms
+    let arcade = roms
         .iter()
-        .filter(|r| systems::is_arcade(&r.system) && r.alt_name.is_none())
-        .collect();
+        .any(|r| systems::is_arcade(&r.system) && r.alt_name.is_none());
     let scumm: Vec<_> = roms
         .iter()
         .filter(|r| r.system == "scummvm")
@@ -141,31 +140,49 @@ pub fn enrich(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Result<()> 
             p.is_dir() && folder_games::scummvm_id(&p).is_none()
         })
         .collect();
-    let cache = cache_dir(lib);
-    if !arcade.is_empty() {
-        rep.progress(0, 0, "Fetching arcade game names…");
-        match arcade_names(&cache, fetch) {
-            Some(names) => {
-                let mut n = 0;
-                for r in &arcade {
-                    if let Some(full) = names.get(&r.stem.to_lowercase()) {
-                        lib.set_alt_name(r.id, full)?;
-                        n += 1;
-                    }
-                }
-                rep.log(format!("Named {n} of {} arcade sets.", arcade.len()));
-            }
-            None => rep.log(
-                "Couldn't download the arcade name list; arcade games keep their short names."
-                    .into(),
-            ),
-        }
+    if arcade {
+        fill_arcade_names(lib, fetch, rep)?;
     }
     if !scumm.is_empty() {
         identify_scummvm(lib, Some(fetch), rep)?;
     }
     enrich_genres(lib, fetch, rep)?;
     Ok(())
+}
+
+/// Give arcade games without one their full name ("1943kai" -> "1943 Kai:
+/// Midway Kaisen (Japan)"), downloading the name list if needed. A copy
+/// number on the set name ("1943kai (2)") doesn't stop the match. Returns
+/// how many were named; a failed download is logged, not an error.
+pub fn fill_arcade_names(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Result<usize> {
+    let arcade: Vec<_> = lib
+        .active()?
+        .into_iter()
+        .filter(|r| systems::is_arcade(&r.system) && r.alt_name.is_none())
+        .collect();
+    if arcade.is_empty() {
+        return Ok(0);
+    }
+    rep.progress(0, 0, "Fetching arcade game names…");
+    let Some(names) = arcade_names(&cache_dir(lib), fetch) else {
+        rep.log(
+            "Couldn't download the arcade name list; arcade games keep their short names.".into(),
+        );
+        return Ok(0);
+    };
+    let mut n = 0;
+    for r in &arcade {
+        let base = crate::naming::strip_copy_number(&r.stem);
+        let full = names
+            .get(&r.stem.to_lowercase())
+            .or_else(|| base.and_then(|b| names.get(&b.to_lowercase())));
+        if let Some(full) = full {
+            lib.set_alt_name(r.id, full)?;
+            n += 1;
+        }
+    }
+    rep.log(format!("Named {n} of {} arcade sets.", arcade.len()));
+    Ok(n)
 }
 
 // ------------------------------------------------------------------ genres

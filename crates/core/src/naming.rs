@@ -11,6 +11,18 @@ use regex::Regex;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+/// An arcade set name with a copy number stuck on, as Windows does when a
+/// file is copied next to one of the same name: "1943kai (2)" -> "1943kai",
+/// also "1943kai - Copy". Emulators need the bare set name to find the game.
+pub fn strip_copy_number(stem: &str) -> Option<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"^([A-Za-z0-9_]+)(?:\s*-\s*[Cc]opy)?(?:\s*\(\d{1,3}\))?$").unwrap()
+    });
+    let base = re.captures(stem.trim())?.get(1)?.as_str();
+    (base != stem).then(|| base.to_string())
+}
+
 /// Flags users can filter on.
 pub const ALL_FLAGS: &[&str] = &[
     "aftermarket",

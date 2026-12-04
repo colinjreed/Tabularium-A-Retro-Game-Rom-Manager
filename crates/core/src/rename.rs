@@ -49,6 +49,14 @@ pub fn plan_import(
             rep.progress(i, total, "Looking up official names…");
         }
         let Some(sys) = rs.system else { continue };
+        if systems::is_arcade(sys.id) && rs.companions.is_empty() {
+            // "1943kai (2).zip" comes in as "1943kai.zip".
+            let stem = rs.main.file_stem().unwrap_or_default().to_string_lossy();
+            if let Some(base) = crate::naming::strip_copy_number(&stem) {
+                rs.rename = Some(base);
+            }
+            continue;
+        }
         if !eligible(sys.id) || !rs.companions.is_empty() || !rs.main.is_file() {
             continue;
         }
@@ -177,6 +185,22 @@ pub fn fix_library(
                 }
             }
             None => unmatched.entry(r.system.clone()).or_default().push(r),
+        }
+    }
+    // Arcade games keep their set names (emulators look them up by it), but a
+    // copy number stuck on ("1943kai (2)") is taken off.
+    for r in lib
+        .active()?
+        .into_iter()
+        .filter(|r| systems::is_arcade(&r.system) && r.files.len() == 1 && !rep.cancelled())
+    {
+        if let Some(base) = crate::naming::strip_copy_number(&r.stem) {
+            report.changes.push(NameChange {
+                new_system: r.system.clone(),
+                new_stem: base,
+                rom: r,
+                why: "copy number removed",
+            });
         }
     }
     if strip_numbers {

@@ -67,16 +67,15 @@ pub fn import(
         out.cancelled = true;
         return Ok(out);
     }
-    if opts.official_names || opts.strip_numbers {
-        let mut dats = match (&opts.fetch, opts.official_names) {
-            (Some(f), true) => Some(crate::dats::Dats::new(
-                crate::metadata::cache_dir(lib),
-                f.clone(),
-            )),
-            _ => None,
-        };
-        crate::rename::plan_import(&mut found.sets, dats.as_mut(), opts.strip_numbers, rep);
-    }
+    // Always planned: arcade copy numbers come off whatever the options.
+    let mut dats = match (&opts.fetch, opts.official_names) {
+        (Some(f), true) => Some(crate::dats::Dats::new(
+            crate::metadata::cache_dir(lib),
+            f.clone(),
+        )),
+        _ => None,
+    };
+    crate::rename::plan_import(&mut found.sets, dats.as_mut(), opts.strip_numbers, rep);
     out.ignored = found.skipped.len();
     out.from_cloud = found.from_cloud;
     let total = found.sets.len();

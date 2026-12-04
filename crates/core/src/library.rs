@@ -981,6 +981,17 @@ impl Library {
                 id
             ],
         )?;
+        // An arcade game's title comes from its full name, not its set name.
+        let alt: Option<String> = self
+            .db
+            .query_row("SELECT alt_name FROM roms WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten();
+        if let Some(full) = alt {
+            self.set_alt_name(id, &full)?;
+        }
         Ok(())
     }
 
