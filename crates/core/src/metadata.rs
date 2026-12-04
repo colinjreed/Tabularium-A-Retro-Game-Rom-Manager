@@ -187,17 +187,78 @@ pub fn fill_arcade_names(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> 
 
 // ------------------------------------------------------------------ genres
 
-/// CRC -> genre from a libretro genre DAT.
-pub fn parse_genre_dat(text: &str) -> HashMap<String, String> {
-    let re =
-        Regex::new(r#"(?s)game \(.*?genre "([^"]+)".*?rom \([^)]*?crc ([0-9A-Fa-f]{8})"#).unwrap();
-    let mut out = HashMap::new();
-    for c in re.captures_iter(text) {
-        out.entry(c[2].to_lowercase())
-            .or_insert_with(|| c[1].to_string());
+/// Genres from a libretro genre DAT, by CRC and by game name.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct GenreMap {
+    /// Lower-case CRC -> genre.
+    pub crc: HashMap<String, String>,
+    /// Lower-case game name ("3 ninjas kick back (usa)") -> genre.
+    pub name: HashMap<String, String>,
+}
+
+impl GenreMap {
+    fn get(&self, crcs: &[String], names: &[&str]) -> Option<&String> {
+        crcs.iter()
+            .find_map(|c| self.crc.get(c))
+            .or_else(|| names.iter().find_map(|n| self.name.get(&n.to_lowercase())))
+    }
+}
+
+/// Read a libretro genre DAT.
+pub fn parse_genre_dat(text: &str) -> GenreMap {
+    let genre = Regex::new(r#"\n\s*genre "([^"]+)""#).unwrap();
+    let name = Regex::new(r#"\n\s*(?:comment|name) "([^"]+)""#).unwrap();
+    let crc = Regex::new(r#"crc ([0-9A-Fa-f]{8})"#).unwrap();
+    let mut out = GenreMap::default();
+    let text = format!("\n{text}");
+    for block in text.split("\ngame (").skip(1) {
+        let block = format!("\n{block}");
+        let Some(g) = genre.captures(&block) else {
+            continue;
+        };
+        let g = g[1].to_string();
+        for c in crc.captures_iter(&block) {
+            out.crc
+                .entry(c[1].to_lowercase())
+                .or_insert_with(|| g.clone());
+        }
+        for n in name.captures_iter(&block) {
+            out.name
+                .entry(n[1].to_lowercase())
+                .or_insert_with(|| g.clone());
+        }
     }
     out
 }
+
+/// Arcade categories from catver.ini, by set name: "Shooter / Flying
+/// Vertical" becomes "Shooter", and the "* Mature *" marks come off.
+pub fn parse_catver(text: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut in_cat = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_cat = line.eq_ignore_ascii_case("[Category]");
+            continue;
+        }
+        if !in_cat || line.starts_with(';') {
+            continue;
+        }
+        let Some((set, cat)) = line.split_once('=') else {
+            continue;
+        };
+        let cat = cat.replace("* Mature *", "");
+        let main = cat.split(" / ").next().unwrap_or("").trim();
+        if !main.is_empty() {
+            out.insert(set.trim().to_lowercase(), main.to_string());
+        }
+    }
+    out
+}
+
+const CATVER: &str =
+    "https://raw.githubusercontent.com/AntoPISA/MAME_SupportFiles/main/catver.ini/catver.ini";
 
 fn genre_url(system: &str) -> Option<String> {
     let s = systems::get(system)?;
@@ -209,28 +270,39 @@ fn genre_url(system: &str) -> Option<String> {
     Some(format!("{DB}/metadat/genre/{enc}.dat"))
 }
 
-fn genre_map(cache: &Path, system: &str, fetch: &Fetcher) -> Option<HashMap<String, String>> {
-    let url = genre_url(system)?;
-    let path = cache.join("genre").join(format!("{system}.json"));
-    if fresh(&path) {
-        if let Some(m) = fs::read(&path)
+/// Download (or read from the cache) a list, parsed. Falls back to an old
+/// cached copy when the download fails.
+fn cached<T: serde::Serialize + serde::de::DeserializeOwned>(
+    path: &Path,
+    url: &str,
+    fetch: &Fetcher,
+    parse: impl Fn(&str) -> T,
+) -> Option<T> {
+    let read = || {
+        fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-        {
+    };
+    if fresh(path) {
+        if let Some(m) = read() {
             return Some(m);
         }
     }
-    match fetch(&url) {
+    match fetch(url) {
         Ok(Some(body)) => {
-            let map = parse_genre_dat(&String::from_utf8_lossy(&body));
+            let map = parse(&String::from_utf8_lossy(&body));
             let _ = fs::create_dir_all(path.parent().unwrap());
-            let _ = fs::write(&path, serde_json::to_vec(&map).unwrap());
+            let _ = fs::write(path, serde_json::to_vec(&map).unwrap());
             Some(map)
         }
-        _ => fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok()),
+        _ => read(),
     }
+}
+
+fn genre_map(cache: &Path, system: &str, fetch: &Fetcher) -> Option<GenreMap> {
+    let url = genre_url(system)?;
+    let path = cache.join("genre").join(format!("{system}.v2.json"));
+    cached(&path, &url, fetch, parse_genre_dat)
 }
 
 /// Fill in genres for ROMs that don't have one yet. Returns how many were found.
@@ -311,7 +383,7 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
     let roms: Vec<_> = lib
         .active()?
         .into_iter()
-        .filter(|r| r.genre.is_none() && r.crc.is_some())
+        .filter(|r| r.genre.is_none())
         .collect();
     let cache = cache_dir(lib);
     let mut by_sys: HashMap<String, Vec<&crate::library::Rom>> = HashMap::new();
@@ -319,26 +391,55 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
         by_sys.entry(r.system.clone()).or_default().push(r);
     }
     let mut found = 0;
+    let mut catver: Option<Option<HashMap<String, String>>> = None;
     for (sys, list) in by_sys {
-        if genre_url(&sys).is_none() {
-            continue;
+        if rep.cancelled() {
+            break;
         }
         rep.progress(
             0,
             0,
             &format!("Looking up genres: {}", systems::name_of(&sys)),
         );
+        if systems::is_arcade(&sys) {
+            // Arcade sets: MAME's category list, by set name.
+            let map = catver.get_or_insert_with(|| {
+                cached(
+                    &cache.join("genre").join("catver.json"),
+                    CATVER,
+                    fetch,
+                    parse_catver,
+                )
+            });
+            let Some(map) = map else { continue };
+            lib.begin()?;
+            for r in list {
+                let set = crate::naming::strip_copy_number(&r.stem)
+                    .unwrap_or_else(|| r.stem.clone())
+                    .to_lowercase();
+                if let Some(g) = map.get(&set) {
+                    lib.set_genre(r.id, Some(g))?;
+                    found += 1;
+                }
+            }
+            lib.commit()?;
+            continue;
+        }
         let Some(map) = genre_map(&cache, &sys, fetch) else {
             continue;
         };
+        lib.begin()?;
         for r in list {
-            let path = lib.abspath(&r.path);
-            let crcs = crate::dats::candidate_crcs(&path, r.crc.as_deref().unwrap_or(""));
-            if let Some(g) = crcs.iter().find_map(|c| map.get(c)) {
+            let crcs = match r.crc.as_deref() {
+                Some(c) => crate::dats::candidate_crcs(&lib.abspath(&r.path), c),
+                None => vec![],
+            };
+            if let Some(g) = map.get(&crcs, &[&r.stem, r.display_name()]) {
                 lib.set_genre(r.id, Some(g))?;
                 found += 1;
             }
         }
+        lib.commit()?;
     }
     if found > 0 {
         rep.log(format!("Found genres for {found} game(s)."));
@@ -382,7 +483,14 @@ game (
         let g = parse_genre_dat(
             "game (\n\tcomment \"3 Ninjas Kick Back (USA)\"\n\tgenre \"Platform\"\n\trom ( crc F2EE11F9 )\n)\n",
         );
-        assert_eq!(g["f2ee11f9"], "Platform");
+        assert_eq!(g.crc["f2ee11f9"], "Platform");
+        assert_eq!(g.name["3 ninjas kick back (usa)"], "Platform");
+        let cv = parse_catver(
+            "[FOLDER_SETTINGS]\nx=1\n[Category]\nsf2=Fighter / Versus\n1941=Shooter / Flying Vertical * Mature *\n[VerAdded]\nsf2=.37\n",
+        );
+        assert_eq!(cv["sf2"], "Fighter");
+        assert_eq!(cv["1941"], "Shooter");
+        assert_eq!(cv.len(), 2);
         let s = parse_scummvm_dat(scumm);
         assert_eq!(s[0].1, "monkey2");
         let ids: HashMap<String, String> =

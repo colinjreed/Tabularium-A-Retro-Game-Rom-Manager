@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.14
+
+### Fixed
+- **Downloading artwork again did almost nothing:** a game that wasn't
+  found once was never tried again, so running it again finished at once.
+  Now every game without art is tried each time, and matching against the
+  image lists is much faster, so the retries don't take long.
+- **Few games had genres:** genres were only looked up by checksum, and
+  never for arcade games. Games are now also matched by name, and arcade
+  games get their category from MAME's list (catver.ini). Disc-based
+  systems still have no free genre list to use.
+
 ## 0.2.13
 
 ### Changed

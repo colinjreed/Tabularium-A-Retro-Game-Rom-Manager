@@ -53,39 +53,77 @@ fn region_rank(regions: &[String], wanted: &[String], priority: &[String]) -> us
         .unwrap_or(priority.len() + 1)
 }
 
+/// A system's list of thumbnail names, prepared for matching many ROMs.
+pub struct Index {
+    names: Vec<String>,
+    set: std::collections::HashSet<String>,
+    /// Title key -> the names with that key.
+    by_key: HashMap<String, Vec<usize>>,
+    /// Title keys by length, for the near-miss search.
+    keys_by_len: HashMap<usize, Vec<String>>,
+}
+
+impl Index {
+    pub fn new(names: Vec<String>) -> Self {
+        let set = names.iter().cloned().collect();
+        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, n) in names.iter().enumerate() {
+            by_key.entry(naming::parse(n).key).or_default().push(i);
+        }
+        let mut keys_by_len: HashMap<usize, Vec<String>> = HashMap::new();
+        for k in by_key.keys() {
+            keys_by_len
+                .entry(k.chars().count())
+                .or_default()
+                .push(k.clone());
+        }
+        Index {
+            names,
+            set,
+            by_key,
+            keys_by_len,
+        }
+    }
+}
+
 /// Choose the thumbnail name that best fits a ROM filename stem.
 pub fn best_match(stem: &str, names: &[String], cutoff: f64) -> Option<String> {
+    best_match_in(stem, &Index::new(names.to_vec()), cutoff)
+}
+
+/// Choose the thumbnail name in a prepared index that best fits a stem.
+pub fn best_match_in(stem: &str, idx: &Index, cutoff: f64) -> Option<String> {
     let priority: Vec<String> = DEFAULT_REGION_PRIORITY
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let set: BTreeSet<&str> = names.iter().map(|s| s.as_str()).collect();
     let safe = naming::libretro_safe(stem);
-    if set.contains(safe.as_str()) {
+    if idx.set.contains(safe.as_str()) {
         return Some(safe);
     }
     let no_disc = naming::libretro_safe(&naming::strip_disc(stem));
-    if set.contains(no_disc.as_str()) {
+    if idx.set.contains(no_disc.as_str()) {
         return Some(no_disc);
     }
     let target = naming::parse(stem);
-    let mut by_key: HashMap<String, Vec<&String>> = HashMap::new();
-    for n in names {
-        by_key.entry(naming::parse(n).key).or_default().push(n);
-    }
-    let candidates = match by_key.get(&target.key) {
-        Some(c) => c.clone(),
+    let ids = match idx.by_key.get(&target.key) {
+        Some(c) => c,
         None => {
-            let (best, score) = by_key
-                .keys()
+            // Only keys of a similar length can be close enough.
+            let len = target.key.chars().count();
+            let slack = ((len as f64) * (1.0 - cutoff) / cutoff).ceil() as usize + 1;
+            let (best, score) = (len.saturating_sub(slack)..=len + slack)
+                .filter_map(|l| idx.keys_by_len.get(&l))
+                .flatten()
                 .map(|k| (k, strsim::normalized_levenshtein(k, &target.key)))
                 .max_by(|a, b| a.1.total_cmp(&b.1))?;
             if score < cutoff {
                 return None;
             }
-            by_key[best].clone()
+            &idx.by_key[best]
         }
     };
+    let candidates: Vec<&String> = ids.iter().map(|&i| &idx.names[i]).collect();
     candidates
         .into_iter()
         .min_by_key(|n| {
@@ -105,7 +143,7 @@ pub struct LibretroScraper {
     cache_dir: PathBuf,
     cutoff: f64,
     fetch: Fetcher,
-    indexes: HashMap<(String, String), Option<Vec<String>>>,
+    indexes: HashMap<(String, String), Option<std::sync::Arc<Index>>>,
     pub log: Box<dyn FnMut(String) + Send>,
 }
 
@@ -163,7 +201,7 @@ impl LibretroScraper {
         None
     }
 
-    fn index(&mut self, playlist: &str, dir: &str) -> Option<Vec<String>> {
+    fn index(&mut self, playlist: &str, dir: &str) -> Option<std::sync::Arc<Index>> {
         let key = (playlist.to_string(), dir.to_string());
         if let Some(v) = self.indexes.get(&key) {
             return v.clone();
@@ -194,8 +232,9 @@ impl LibretroScraper {
             }
             names
         };
-        self.indexes.insert(key, names.clone());
-        names
+        let idx = names.map(|n: Vec<String>| std::sync::Arc::new(Index::new(n)));
+        self.indexes.insert(key, idx.clone());
+        idx
     }
 
     fn download(
@@ -260,7 +299,9 @@ impl Scraper for LibretroScraper {
         }
         for playlist in playlists {
             let guesses: Vec<String> = match self.index(playlist, dir) {
-                Some(names) => best_match(&name, &names, self.cutoff).into_iter().collect(),
+                Some(idx) => best_match_in(&name, &idx, self.cutoff)
+                    .into_iter()
+                    .collect(),
                 None => {
                     let mut g = vec![naming::libretro_safe(&name)];
                     let nd = naming::libretro_safe(&naming::strip_disc(&name));
