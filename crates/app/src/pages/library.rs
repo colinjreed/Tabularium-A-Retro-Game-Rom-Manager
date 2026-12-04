@@ -954,7 +954,7 @@ impl RomApp {
                 for kind in ["boxart", "mix", "snap", "title"] {
                     if let Some(p) = media.get(kind) {
                         ui.add(
-                            egui::Image::new(format!("file://{}", p.display()))
+                            egui::Image::new(widgets::file_uri(p))
                                 .max_width(ui.available_width().min(280.0))
                                 .max_height(300.0)
                                 .corner_radius(4.0),

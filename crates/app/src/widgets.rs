@@ -658,3 +658,62 @@ pub fn rating_chip(ui: &mut Ui, r: Rating) -> egui::Response {
 pub fn side_panel_max(ui: &Ui) -> f32 {
     (ui.available_width() - 360.0).max(260.0)
 }
+
+/// A `file://` link to a local file that egui's image loader can open.
+/// On Windows it must be `file:///C:/...` (or `file://server/share/...` for a
+/// network path): `file://C:\...` was taken for a server named "C:", so
+/// no artwork showed, only a broken-image sign.
+pub fn file_uri(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(windows) {
+        let s = s.replace('\\', "/");
+        // Long-path forms: //?/C:/... and //?/UNC/server/share/...
+        let s = if let Some(rest) = s.strip_prefix("//?/UNC/") {
+            format!("//{rest}")
+        } else if let Some(rest) = s.strip_prefix("//?/") {
+            rest.to_string()
+        } else {
+            s
+        };
+        match s.strip_prefix("//") {
+            Some(unc) => format!("file://{unc}"),
+            None => format!("file:///{s}"),
+        }
+    } else {
+        format!("file://{s}")
+    }
+}
+
+#[cfg(test)]
+mod uri_tests {
+    use super::file_uri;
+    use std::path::Path;
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_paths() {
+        assert_eq!(
+            file_uri(Path::new(
+                r"C:\Games\ROM Library\media\gb\boxart\Tetris.png"
+            )),
+            "file:///C:/Games/ROM Library/media/gb/boxart/Tetris.png"
+        );
+        assert_eq!(
+            file_uri(Path::new(r"\\nas\roms\media\a.png")),
+            "file://nas/roms/media/a.png"
+        );
+        assert_eq!(
+            file_uri(Path::new(r"\\?\D:\lib\a.png")),
+            "file:///D:/lib/a.png"
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn unix_paths() {
+        assert_eq!(
+            file_uri(Path::new("/home/me/ROM Library/a.png")),
+            "file:///home/me/ROM Library/a.png"
+        );
+    }
+}
