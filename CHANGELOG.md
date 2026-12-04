@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.2.13
+## 0.2.12
+
+### New
+- **SD cards → What goes on the card:** click a system to see the games
+  going on the card, A to Z with their sizes. Long names are shortened;
+  hover for the full name.
 
 ### Fixed
 - **Thousands of games could show up with missing files after fixing
@@ -29,13 +34,6 @@
   wider than the window. Long names and reasons are now shortened (hover
   for the full text), and side panels (Tidy up, SD cards, Library details)
   can be resized freely but always leave room for the page.
-
-## 0.2.12
-
-### New
-- **SD cards → What goes on the card:** click a system to see the games
-  going on the card, A to Z with their sizes. Long names are shortened;
-  hover for the full name.
 
 ## 0.2.11
 
