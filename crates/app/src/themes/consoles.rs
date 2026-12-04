@@ -536,34 +536,52 @@ pub(super) fn tv_set(p: &Painter, rect: Rect, tv: &Tv, tx: &Textures) {
         front.min + Vec2::splat(TV_BEZEL),
         front.max - Vec2::splat(TV_BEZEL),
     );
+    // How far the sides bow out, as on a real picture tube.
+    let bow = Vec2::new(
+        (scr.height() * 0.016).clamp(4.0, 11.0),
+        (scr.width() * 0.011).clamp(4.0, 11.0),
+    );
+    let shape = |d: f32| tube_outline(scr.expand(d), TUBE_R + d, bow);
     // The panel slopes in towards the tube.
-    const R: u8 = 28;
-    p.rect_filled(
-        scr.expand(11.0),
-        R + 10,
+    let slope = shape(11.0);
+    p.add(Shape::convex_polygon(
+        slope.clone(),
         mix(tv.bezel, Color32::BLACK, 0.18),
-    );
-    p.rect_stroke(
-        scr.expand(11.0),
-        R + 10,
-        Stroke::new(1.0, black(70)),
-        egui::StrokeKind::Outside,
-    );
-    p.rect_filled(scr.expand(7.0), R + 6, mix(tv.bezel, Color32::BLACK, 0.38));
-    p.rect_filled(scr.expand(4.0), R + 4, c(0x0c0c0e));
+        Stroke::NONE,
+    ));
+    p.add(Shape::closed_line(slope, Stroke::new(1.0, black(70))));
+    p.add(Shape::convex_polygon(
+        shape(7.0),
+        mix(tv.bezel, Color32::BLACK, 0.38),
+        Stroke::NONE,
+    ));
+    p.add(Shape::convex_polygon(shape(4.0), c(0x0c0c0e), Stroke::NONE));
     // The glass, brighter where it bulges towards you.
-    p.rect_filled(scr, R, tv.screen);
+    let glass = shape(0.0);
+    p.add(Shape::convex_polygon(
+        glass.clone(),
+        tv.screen,
+        Stroke::NONE,
+    ));
     let glow = if tv.dark { ca(0x8fa0c8, 10) } else { white(60) };
     soft_ellipse(p, scr.center(), scr.size() * Vec2::new(0.45, 0.42), glow);
-    let mut clipped = p.clone();
-    clipped.set_clip_rect(scr.shrink(R as f32 * 0.3).intersect(p.clip_rect()));
-    tile(
-        &clipped,
-        tx.scanlines.as_ref().unwrap(),
-        scr,
-        Color32::WHITE.gamma_multiply(if tv.dark { 0.7 } else { 0.25 }),
-    );
-    vignette(p, scr, if tv.dark { 150 } else { 60 });
+    scanlines(p, &glass, black(if tv.dark { 52 } else { 18 }));
+    // Darker towards the edges and corners, where the glass curves away.
+    let mut m = Mesh::default();
+    let centre = scr.center();
+    let edge = black(if tv.dark { 150 } else { 60 });
+    for &pt in &glass {
+        m.colored_vertex(pt, edge);
+        let inner = centre + (pt - centre) * Vec2::new(0.62, 0.55);
+        m.colored_vertex(inner, Color32::TRANSPARENT);
+    }
+    let n = glass.len() as u32;
+    for i in 0..n {
+        let (o0, i0, o1, i1) = (2 * i, 2 * i + 1, 2 * ((i + 1) % n), 2 * ((i + 1) % n) + 1);
+        m.add_triangle(o0, o1, i0);
+        m.add_triangle(o1, i1, i0);
+    }
+    p.add(Shape::mesh(m));
     // The room's light on the curved glass.
     soft_ellipse(
         p,
@@ -571,12 +589,93 @@ pub(super) fn tv_set(p: &Painter, rect: Rect, tv: &Tv, tx: &Textures) {
         scr.size() * Vec2::new(0.22, 0.08),
         white(if tv.dark { 14 } else { 40 }),
     );
-    p.rect_stroke(
-        scr,
-        R,
-        Stroke::new(5.0, black(if tv.dark { 200 } else { 130 })),
-        egui::StrokeKind::Inside,
-    );
+    // The tube's dark rim, just inside the edge.
+    p.add(Shape::closed_line(
+        shape(-2.0),
+        Stroke::new(4.0, black(if tv.dark { 200 } else { 130 })),
+    ));
+}
+
+/// Corner radius of the picture tube.
+const TUBE_R: f32 = 28.0;
+
+/// The outline of a picture tube: a rounded rectangle whose sides bow
+/// outwards by `bow` (x for the left and right sides, y for the top and
+/// bottom) at their middles, easing to nothing at the corners. Clockwise
+/// from the top-left corner.
+fn tube_outline(r: Rect, radius: f32, bow: Vec2) -> Vec<Pos2> {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let rad = radius.min(r.width() / 2.0).min(r.height() / 2.0).max(0.0);
+    let c = r.center();
+    let half = r.size() / 2.0;
+    let mut pts = Vec::with_capacity(4 * (10 + 24));
+    let corners = [
+        (Pos2::new(r.left() + rad, r.top() + rad), PI),
+        (Pos2::new(r.right() - rad, r.top() + rad), PI + FRAC_PI_2),
+        (Pos2::new(r.right() - rad, r.bottom() - rad), 0.0),
+        (Pos2::new(r.left() + rad, r.bottom() - rad), FRAC_PI_2),
+    ];
+    for (k, &(cc, start)) in corners.iter().enumerate() {
+        // The corner's arc.
+        for i in 0..=10 {
+            let a = start + FRAC_PI_2 * i as f32 / 10.0;
+            pts.push(cc + Vec2::new(a.cos(), a.sin()) * rad);
+        }
+        // The straight side to the next corner (bowed below).
+        let (next, _) = corners[(k + 1) % 4];
+        let from = *pts.last().unwrap();
+        let to = next
+            + match k {
+                0 => Vec2::new(0.0, -rad),
+                1 => Vec2::new(rad, 0.0),
+                2 => Vec2::new(0.0, rad),
+                _ => Vec2::new(-rad, 0.0),
+            };
+        for i in 1..24 {
+            pts.push(from + (to - from) * (i as f32 / 24.0));
+        }
+    }
+    // Push each point out along its side's direction, most in the middle.
+    for pt in &mut pts {
+        let u = (*pt - c) / half;
+        let ux = u.x.clamp(-1.0, 1.0);
+        let uy = u.y.clamp(-1.0, 1.0);
+        pt.x += ux.signum() * bow.x * (1.0 - uy * uy) * ux.abs().powi(4);
+        pt.y += uy.signum() * bow.y * (1.0 - ux * ux) * uy.abs().powi(4);
+    }
+    pts
+}
+
+/// Faint horizontal raster lines inside a convex outline.
+fn scanlines(p: &Painter, outline: &[Pos2], col: Color32) {
+    let (top, bottom) = outline
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(t, b), q| (t.min(q.y), b.max(q.y)));
+    let mut m = Mesh::default();
+    let mut y = top.ceil() + 2.0;
+    while y < bottom {
+        // Where this line crosses the outline.
+        let (mut l, mut r) = (f32::MAX, f32::MIN);
+        for i in 0..outline.len() {
+            let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+            if (a.y <= y && b.y > y) || (b.y <= y && a.y > y) {
+                let x = a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x);
+                l = l.min(x);
+                r = r.max(x);
+            }
+        }
+        if l < r {
+            let base = m.vertices.len() as u32;
+            m.colored_vertex(Pos2::new(l, y), col);
+            m.colored_vertex(Pos2::new(r, y), col);
+            m.colored_vertex(Pos2::new(l, y + 1.0), col);
+            m.colored_vertex(Pos2::new(r, y + 1.0), col);
+            m.add_triangle(base, base + 1, base + 2);
+            m.add_triangle(base + 1, base + 3, base + 2);
+        }
+        y += 3.0;
+    }
+    p.add(Shape::mesh(m));
 }
 
 /// GameCube: indigo plastic, and the dark band of controller ports.

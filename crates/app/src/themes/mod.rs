@@ -1345,6 +1345,9 @@ pub fn default_effects(id: ThemeId) -> (bool, bool) {
 
 /// Screen-effect overlays drawn on top of everything. Call at the end of each frame.
 pub fn paint_overlay(ctx: &Context, tex: &mut Textures, crt: bool, lcd: bool) {
+    // The TV themes draw their own scanlines on the curved glass; square
+    // ones over the whole window would run past its rounded corners.
+    let crt = crt && !matches!(theme(current()).fx, Fx::Worn | Fx::FamicomCase);
     if !crt && !lcd {
         return;
     }
