@@ -36,6 +36,12 @@ pub fn scrape_library(
     let mut out = ScrapeReport::default();
     let roms = lib.roms(systems_filter, "active")?;
     let total = roms.len();
+    // Games that already have each kind of art. Everything else is tried,
+    // including games not found last time: lists and names improve.
+    let mut have = std::collections::HashMap::new();
+    for kind in kinds {
+        have.insert(kind.as_str(), lib.roms_with_media_on_disk(kind)?);
+    }
     for (i, rom) in roms.iter().enumerate() {
         if rep.cancelled() {
             out.cancelled = true;
@@ -46,7 +52,7 @@ pub fn scrape_library(
             continue;
         };
         for kind in kinds {
-            if !refresh && lib.media_attempted(rom.id, kind)? {
+            if !refresh && have[kind.as_str()].contains(&rom.id) {
                 out.skipped += 1;
                 continue;
             }

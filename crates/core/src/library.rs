@@ -557,6 +557,24 @@ impl Library {
             .is_some())
     }
 
+    /// Ids of the ROMs that have art of this kind on disk.
+    pub fn roms_with_media_on_disk(&self, kind: &str) -> Result<std::collections::HashSet<i64>> {
+        let mut st = self
+            .db
+            .prepare("SELECT rom_id, path FROM media WHERE kind = ?1 AND path IS NOT NULL")?;
+        let rows = st.query_map([kind], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = std::collections::HashSet::new();
+        for row in rows {
+            let (id, path) = row?;
+            if self.abspath(&path).exists() {
+                out.insert(id);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn set_media(
         &self,
         rom_id: i64,
