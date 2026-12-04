@@ -2,6 +2,11 @@
 
 ## 0.2.13
 
+### Changed
+- **NES and Famicom themes:** the main window is now an old CRT TV
+  screen, with rounded, curved glass set in the console's plastic. The
+  sidebar is unchanged.
+
 ### Fixed
 - **Artwork didn't show on Windows**, only a red warning triangle: the
   picture's location was passed in a form the image loader read as a

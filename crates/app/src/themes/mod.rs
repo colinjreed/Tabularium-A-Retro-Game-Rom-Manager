@@ -1054,7 +1054,10 @@ pub fn panel_frame(area: Area, style: &egui::Style) -> egui::Frame {
         Fx::Cyberdeck => base.inner_margin(cyber_margin(area)),
         // Keep the menu clear of the grey trim.
         // And the page clear of the grey bezel.
-        Fx::Worn if area == Area::Main => base.inner_margin((BEZEL + 8.0) as i8),
+        // The page sits on the TV's screen.
+        Fx::Worn | Fx::FamicomCase if area == Area::Main => {
+            base.inner_margin(consoles::tv_margin())
+        }
         fx if area == Area::Main && consoles::main_inset(fx) > 0.0 => {
             base.inner_margin((consoles::main_inset(fx) + 8.0) as i8)
         }
@@ -1185,8 +1188,6 @@ pub fn paint_panel(ui: &mut Ui, area: Area, tex: &mut Textures) {
 pub(crate) const CASE_GREY: Color32 = c(0xaaa69c);
 /// Width of the grey case trim down the sidebar's right edge.
 pub(crate) const TRIM: f32 = 12.0;
-/// Width of the grey case around the main area.
-const BEZEL: f32 = 6.0;
 /// Height of the grey case section at the top of the sidebar, behind the logo.
 const CAP: f32 = 54.0;
 
@@ -1288,28 +1289,16 @@ fn paint_worn(ui: &Ui, area: Area, tex: &mut Textures) {
             );
         }
         Area::Main => {
-            // A dark inset framed by the grey case.
-            case_grey(painter, rect, worn);
-            let inset = rect.shrink(BEZEL);
-            vgrad(
+            // The front of a CRT television in grey plastic.
+            consoles::tv_set(
                 painter,
-                inset,
-                mix(p.bg, Color32::WHITE, 0.03),
-                mix(p.bg, Color32::BLACK, 0.18),
-            );
-            tile(painter, worn, inset, Color32::WHITE);
-            // Bevel: shadowed top and left inside edge, lit bottom and right.
-            let shade = Stroke::new(2.0, Color32::from_black_alpha(170));
-            let lit = Stroke::new(1.0, Color32::from_white_alpha(70));
-            painter.hline(inset.x_range(), inset.top() + 1.0, shade);
-            painter.vline(inset.left() + 1.0, inset.y_range(), shade);
-            painter.hline(inset.x_range(), inset.bottom() + 0.5, lit);
-            painter.vline(inset.right() + 0.5, inset.y_range(), lit);
-            // Lit top edge and shadowed lower edge of the case itself.
-            painter.hline(
-                rect.x_range(),
-                rect.top() + 0.5,
-                Stroke::new(1.0, Color32::from_white_alpha(90)),
+                rect,
+                &consoles::Tv {
+                    bezel: CASE_GREY,
+                    screen: p.bg,
+                    dark: true,
+                },
+                tex.get(ui.ctx()),
             );
         }
     }

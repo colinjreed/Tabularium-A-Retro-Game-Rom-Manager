@@ -468,8 +468,115 @@ fn famicom(p: &Painter, rect: Rect, area: Area, tx: &Textures) {
             plastic(p, rect, FC_MAROON, 0.5, tx);
             p.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, FC_GOLD));
         }
-        Area::Main => plastic(p, rect, FC_CREAM, 0.4, tx),
+        Area::Main => tv_set(
+            p,
+            rect,
+            &Tv {
+                bezel: FC_CREAM,
+                screen: FC_CREAM_SCREEN,
+                dark: false,
+            },
+            tx,
+        ),
     }
+}
+
+/// The Famicom's screen: the cream page, a little brighter on the glass.
+const FC_CREAM_SCREEN: Color32 = c(0xf1e9d6);
+
+// ------------------------------------------------------------- the TV set
+
+/// The TV's front panel round the glass.
+const TV_BEZEL: f32 = 26.0;
+
+/// How a TV set looks.
+pub(super) struct Tv {
+    /// The plastic front panel round the tube.
+    pub bezel: Color32,
+    /// The picture.
+    pub screen: Color32,
+    /// A dark picture (light text), so the tube's effects can be stronger.
+    pub dark: bool,
+}
+
+/// Room round the page so it sits on the glass.
+pub(super) fn tv_margin() -> egui::Margin {
+    egui::Margin::same((TV_BEZEL + 12.0) as i8)
+}
+
+/// A glow fading out from `centre` to nothing at the edge of the ellipse.
+fn soft_ellipse(p: &Painter, centre: Pos2, radii: Vec2, col: Color32) {
+    const N: u32 = 48;
+    let mut m = Mesh::default();
+    m.colored_vertex(centre, col);
+    for i in 0..N {
+        let a = i as f32 / N as f32 * std::f32::consts::TAU;
+        m.colored_vertex(
+            centre + Vec2::new(a.cos() * radii.x, a.sin() * radii.y),
+            Color32::TRANSPARENT,
+        );
+    }
+    for i in 0..N {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % N);
+    }
+    p.add(Shape::mesh(m));
+}
+
+/// The front of an old CRT television filling `rect`: a moulded plastic
+/// panel round the rounded picture tube.
+pub(super) fn tv_set(p: &Painter, rect: Rect, tv: &Tv, tx: &Textures) {
+    let front = rect;
+    plastic(p, front, tv.bezel, 0.4, tx);
+    p.hline(
+        front.x_range(),
+        front.top() + 0.5,
+        Stroke::new(1.0, white(80)),
+    );
+    let scr = Rect::from_min_max(
+        front.min + Vec2::splat(TV_BEZEL),
+        front.max - Vec2::splat(TV_BEZEL),
+    );
+    // The panel slopes in towards the tube.
+    const R: u8 = 28;
+    p.rect_filled(
+        scr.expand(11.0),
+        R + 10,
+        mix(tv.bezel, Color32::BLACK, 0.18),
+    );
+    p.rect_stroke(
+        scr.expand(11.0),
+        R + 10,
+        Stroke::new(1.0, black(70)),
+        egui::StrokeKind::Outside,
+    );
+    p.rect_filled(scr.expand(7.0), R + 6, mix(tv.bezel, Color32::BLACK, 0.38));
+    p.rect_filled(scr.expand(4.0), R + 4, c(0x0c0c0e));
+    // The glass, brighter where it bulges towards you.
+    p.rect_filled(scr, R, tv.screen);
+    let glow = if tv.dark { ca(0x8fa0c8, 10) } else { white(60) };
+    soft_ellipse(p, scr.center(), scr.size() * Vec2::new(0.45, 0.42), glow);
+    let mut clipped = p.clone();
+    clipped.set_clip_rect(scr.shrink(R as f32 * 0.3).intersect(p.clip_rect()));
+    tile(
+        &clipped,
+        tx.scanlines.as_ref().unwrap(),
+        scr,
+        Color32::WHITE.gamma_multiply(if tv.dark { 0.7 } else { 0.25 }),
+    );
+    vignette(p, scr, if tv.dark { 150 } else { 60 });
+    // The room's light on the curved glass.
+    soft_ellipse(
+        p,
+        scr.min + scr.size() * Vec2::new(0.22, 0.1),
+        scr.size() * Vec2::new(0.22, 0.08),
+        white(if tv.dark { 14 } else { 40 }),
+    );
+    p.rect_stroke(
+        scr,
+        R,
+        Stroke::new(5.0, black(if tv.dark { 200 } else { 130 })),
+        egui::StrokeKind::Inside,
+    );
 }
 
 /// GameCube: indigo plastic, and the dark band of controller ports.
