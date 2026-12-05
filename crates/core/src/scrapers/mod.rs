@@ -36,4 +36,10 @@ pub trait Scraper: Send {
         system: &System,
         kind: &str,
     ) -> Result<Option<Vec<u8>>, ScrapeError>;
+
+    /// The game's genre, if this source already looked the game up while
+    /// fetching its art (no extra request).
+    fn genre(&self, _rom: &Rom) -> Option<String> {
+        None
+    }
 }

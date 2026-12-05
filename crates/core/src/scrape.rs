@@ -8,6 +8,8 @@ use crate::{systems, Result};
 #[derive(Debug, Clone, Default)]
 pub struct ScrapeReport {
     pub found: usize,
+    /// Games given a genre by a source that looked them up (ScreenScraper).
+    pub genres: usize,
     pub missing: usize,
     pub skipped: usize,
     pub missing_list: Vec<String>,
@@ -121,6 +123,18 @@ pub fn scrape_library(
                     out.missing_list
                         .push(format!("{} / {} [{kind}]", rom.system, rom.stem));
                 }
+            }
+        }
+        // A source that looked the game up may know its genre too.
+        if rom.genre.is_none() {
+            if let Some(g) = scrapers
+                .iter()
+                .enumerate()
+                .filter(|(n, _)| !dropped[*n])
+                .find_map(|(_, sc)| sc.genre(rom))
+            {
+                lib.set_genre(rom.id, Some(&g))?;
+                out.genres += 1;
             }
         }
     }

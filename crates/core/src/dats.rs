@@ -67,6 +67,11 @@ pub struct Dats {
 }
 
 impl Dats {
+    /// The downloader the lists are fetched with.
+    pub fn fetcher(&self) -> &Fetcher {
+        &self.fetch
+    }
+
     pub fn new(cache: PathBuf, fetch: Fetcher) -> Dats {
         Dats {
             cache: cache.join("no-intro"),
@@ -205,12 +210,13 @@ pub fn strip_numbering(stem: &str) -> Option<String> {
 
 /// Should numbering be stripped for this group of names? Only when most of
 /// them are numbered, so a lone "007 - The World Is Not Enough" is kept.
-/// Numbering that's never part of a title: four digits starting with zero,
-/// then a separator, like "0042 - " or "0137_". Shorter numbers such as
-/// "003 - " are only stripped when most of their folder is numbered.
+/// Numbering that's never part of a title: two to four digits starting with
+/// zero, like "0042 - ", "0137_", "003 - " or "01 ". ("007" is the Bond games
+/// and is never treated as numbering.) Other numbers such as "12 - " are only
+/// stripped when most of their folder is numbered.
 pub fn obviously_numbered(stem: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\s*0\d{3}\s*[-_.)\]]").unwrap())
+    RE.get_or_init(|| Regex::new(r"^\s*0\d{1,3}(?:\s*[-_.)\]]|\s)").unwrap())
         .is_match(stem)
         && strip_numbering(stem).is_some()
 }
@@ -273,7 +279,10 @@ game (
         assert!(obviously_numbered("0042 - Golden Axe"));
         assert!(obviously_numbered("0137_Contra (USA)"));
         assert!(!obviously_numbered("007 - Nightfire (USA)"));
-        assert!(!obviously_numbered("003 - Sonic"));
+        assert!(obviously_numbered("003 - Sonic"));
+        assert!(obviously_numbered("001 Contra (USA)"));
+        assert!(!obviously_numbered("007 Racing (USA)"));
+        assert!(!obviously_numbered("12 - Sonic"));
         assert!(!obviously_numbered("1942 (Japan)"));
         assert_eq!(strip_numbering("Sonic"), None);
         assert!(mostly_numbered(

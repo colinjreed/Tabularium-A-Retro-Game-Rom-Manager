@@ -136,6 +136,47 @@ pub struct FixReport {
     pub checked: usize,
 }
 
+/// Console games that are really arcade sets: a zip of many chip dumps whose
+/// name is on the MAME / FBNeo list.
+fn misfiled_arcade(
+    lib: &Library,
+    roms: &[Rom],
+    fetch: &crate::http::Fetcher,
+    rep: &dyn Reporter,
+) -> Vec<NameChange> {
+    let candidates: Vec<&Rom> = roms
+        .iter()
+        .filter(|r| r.path.to_lowercase().ends_with(".zip"))
+        .filter(|r| detect::zip_is_arcade_set(&lib.abspath(&r.path)))
+        .collect();
+    if candidates.is_empty() {
+        return vec![];
+    }
+    rep.progress(0, 0, "Checking the arcade game list…");
+    let Some(names) = crate::metadata::arcade_names(&crate::metadata::cache_dir(lib), fetch) else {
+        return vec![];
+    };
+    candidates
+        .into_iter()
+        .filter_map(|r| {
+            let set = crate::naming::strip_copy_number(&r.stem).unwrap_or_else(|| r.stem.clone());
+            if !names.contains_key(&set.to_lowercase()) {
+                return None;
+            }
+            let arcade = detect::folder_hint(Path::new(r.source_path().unwrap_or("")), None)
+                .filter(|s| systems::is_arcade(s.id))
+                .map(|s| s.id)
+                .unwrap_or("arcade");
+            Some(NameChange {
+                rom: r.clone(),
+                new_system: arcade.to_string(),
+                new_stem: set,
+                why: "arcade set, not a console game",
+            })
+        })
+        .collect()
+}
+
 /// Work out (and optionally apply) better names for ROMs already in the library.
 pub fn fix_library(
     lib: &Library,
@@ -155,9 +196,20 @@ pub fn fix_library(
     };
     let mut unmatched: BTreeMap<String, Vec<&Rom>> = BTreeMap::new();
     let mut dats = dats;
+    // Arcade sets filed as a console's games (a chip dump with that console's
+    // extension fooled the importer): back to arcade, under their set name.
+    let misfiled = match dats.as_deref() {
+        Some(d) => misfiled_arcade(lib, &roms, d.fetcher(), rep),
+        None => vec![],
+    };
+    let moved: std::collections::HashSet<i64> = misfiled.iter().map(|c| c.rom.id).collect();
+    report.changes.extend(misfiled);
     for (i, r) in roms.iter().enumerate() {
         if rep.cancelled() {
             break;
+        }
+        if moved.contains(&r.id) {
+            continue;
         }
         if i % 25 == 0 {
             rep.progress(i, roms.len(), &r.stem);

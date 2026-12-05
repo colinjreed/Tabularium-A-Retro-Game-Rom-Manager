@@ -320,6 +320,9 @@ fn zip_system(path: &Path) -> (Option<&'static System>, &'static str) {
             }
         }
     }
+    if looks_like_arcade_set(&names) {
+        return (None, "zip with many non-ROM files (arcade?)");
+    }
     let found: HashSet<&str> = names
         .iter()
         .filter_map(|n| systems::by_unique_ext(&ext_of(Path::new(n))))
@@ -335,6 +338,35 @@ fn zip_system(path: &Path) -> (Option<&'static System>, &'static str) {
         return (None, "zip with many non-ROM files (arcade?)");
     }
     (None, "zip contents ambiguous")
+}
+
+/// An arcade set is a zip of many chip dumps; one of them can happen to have
+/// a console's extension (".ngp", ".a52", ".int"), which mustn't make the
+/// set that console's game. A console game zip holds the game, maybe with a
+/// readme or two.
+fn looks_like_arcade_set(names: &[String]) -> bool {
+    let roms = names
+        .iter()
+        .filter(|n| systems::by_unique_ext(&ext_of(Path::new(n))).is_some())
+        .count();
+    names.len() >= 3 && roms * 2 <= names.len()
+}
+
+/// Is this zip a set of arcade chip dumps rather than one console game?
+pub fn zip_is_arcade_set(path: &Path) -> bool {
+    let Ok(f) = File::open(path) else {
+        return false;
+    };
+    let Ok(mut z) = zip::ZipArchive::new(f) else {
+        return false;
+    };
+    let names: Vec<String> = (0..z.len())
+        .filter_map(|i| {
+            let f = z.by_index_raw(i).ok()?;
+            (!f.is_dir()).then(|| f.name().to_string())
+        })
+        .collect();
+    looks_like_arcade_set(&names)
 }
 
 pub fn folder_hint(path: &Path, root: Option<&Path>) -> Option<&'static System> {
@@ -383,6 +415,11 @@ pub fn detect(path: &Path, root: Option<&Path>, forced: Option<&'static System>)
         }
     }
     if ext == "zip" {
+        // A zip in an arcade folder is an arcade set, whatever is inside.
+        if let Some(h) = hint.filter(|h| systems::is_arcade(h.id)) {
+            set(Some(h), "folder name");
+            return rs;
+        }
         let (s, why) = zip_system(path);
         if s.is_some() {
             set(s, why);
