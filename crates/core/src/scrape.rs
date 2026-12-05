@@ -56,6 +56,14 @@ pub fn scrape_library(
         let Some(system) = systems::get(&rom.system) else {
             continue;
         };
+        // BIOS files aren't games and have no artwork.
+        if rom.flags.contains("bios")
+            || crate::naming::parse(rom.display_name())
+                .flags
+                .contains("bios")
+        {
+            continue;
+        }
         for kind in kinds {
             if !refresh && have[kind.as_str()].contains(&rom.id) {
                 out.skipped += 1;

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.16
+
+### Fixed
+- **Genre lookup said there was no internet connection:** systems that
+  have no genre list at all were counted as failed downloads. They're now
+  skipped, and a real download problem shows what went wrong.
+- **Artwork downloads tried BIOS files.** They're skipped now.
+
+### Changed
+- The artwork results list the games not found by system, so it's clear
+  where the gaps are.
+
 ## 0.2.15
 
 ### Fixed
