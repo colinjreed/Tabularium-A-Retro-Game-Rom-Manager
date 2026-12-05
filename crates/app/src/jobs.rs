@@ -26,7 +26,7 @@ pub enum JobOutput {
     },
     BiosImport(Vec<(PathBuf, ImportOutcome)>),
     History(tabularium_core::playhistory::PlayReport),
-    Genres(usize),
+    Genres(tabularium_core::metadata::GenreReport),
     /// Disc games re-checksummed by their tracks.
     DiscsRechecked(usize),
     /// ScummVM IDs found, and games still without one.

@@ -82,6 +82,8 @@ pub struct RomApp {
     pub page: Page,
     pub job: Option<Job>,
     pub notice: Option<(String, bool)>,
+    /// The last genre lookup's per-system results, shown until closed.
+    pub genre_report: Option<tabularium_core::metadata::GenreReport>,
     pub view: LibraryView,
     pub import: pages::import::ImportPage,
     pub clean: pages::clean::CleanPage,
@@ -126,6 +128,7 @@ impl RomApp {
             page: Page::Library,
             job: None,
             notice: None,
+            genre_report: None,
             view: LibraryView::default(),
             import: Default::default(),
             clean: Default::default(),
@@ -296,9 +299,10 @@ impl RomApp {
                     "Rechecked {n} disc game(s). Use 'Find ROMs to remove' to see any copies."
                 ));
             }
-            Some(JobOutput::Genres(n)) => {
+            Some(JobOutput::Genres(r)) => {
                 self.reload();
-                self.notify(format!("Found genres for {n} game(s)."));
+                self.notify(format!("Found genres for {} game(s).", r.found));
+                self.genre_report = Some(r);
             }
             Some(JobOutput::Rename { report, applied }) => {
                 self.clean.names_to_fix = Some(if applied {
@@ -730,6 +734,42 @@ impl RomApp {
         }
     }
 
+    fn genre_report_dialog(&mut self, ui: &mut Ui) {
+        let Some(r) = &self.genre_report else {
+            return;
+        };
+        let mut close = false;
+        egui::Modal::new(egui::Id::unique("genre-report")).show(ui.ctx(), |ui| {
+            ui.set_max_width(640.0);
+            ui.heading(format!("Genres found for {} game(s)", r.found));
+            ui.label(
+                RichText::new(
+                    "Per system: games matched, of those without a genre. Disc-based systems \
+                     have no free genre list.",
+                )
+                .weak(),
+            );
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for l in &r.lines {
+                        ui.label(l);
+                    }
+                });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Copy").clicked() {
+                    ui.ctx().copy_text(r.lines.join("\n"));
+                }
+                close = ui.button("Close").clicked();
+            });
+        });
+        if close {
+            self.genre_report = None;
+        }
+    }
+
     fn empty_trash_dialog(&mut self, ui: &mut Ui) {
         if !self.clean.confirm_empty_trash {
             return;
@@ -828,6 +868,7 @@ impl eframe::App for RomApp {
                 }
             });
         self.empty_trash_dialog(ui);
+        self.genre_report_dialog(ui);
         if self.settings.animations {
             themes::paint_motion(ui.ctx(), self.settings.crt_effect);
         }

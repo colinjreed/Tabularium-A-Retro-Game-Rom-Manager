@@ -399,7 +399,24 @@ pub fn identify_scummvm(
     Ok((found, missing))
 }
 
+/// What a genre lookup did, system by system.
+#[derive(Debug, Clone, Default)]
+pub struct GenreReport {
+    pub found: usize,
+    /// One line per system, e.g. "Super Nintendo: 120 of 300 (list of 3851)".
+    pub lines: Vec<String>,
+}
+
 pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Result<usize> {
+    enrich_genres_report(lib, fetch, rep).map(|r| r.found)
+}
+
+/// Fill in genres for games that don't have one, reporting per system.
+pub fn enrich_genres_report(
+    lib: &Library,
+    fetch: &Fetcher,
+    rep: &dyn Reporter,
+) -> Result<GenreReport> {
     let roms: Vec<_> = lib
         .active()?
         .into_iter()
@@ -410,7 +427,9 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
     for r in &roms {
         by_sys.entry(r.system.clone()).or_default().push(r);
     }
-    let mut found = 0;
+    let mut by_sys: Vec<_> = by_sys.into_iter().collect();
+    by_sys.sort_by_key(|(_, l)| std::cmp::Reverse(l.len()));
+    let mut out = GenreReport::default();
     let mut catver: Option<std::result::Result<Option<HashMap<String, String>>, String>> = None;
     // Lists that couldn't be downloaded: (system, why).
     let mut failed: Vec<(String, String)> = vec![];
@@ -418,11 +437,12 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
         if rep.cancelled() {
             break;
         }
-        rep.progress(
-            0,
-            0,
-            &format!("Looking up genres: {}", systems::name_of(&sys)),
-        );
+        let name = systems::name_of(&sys).to_string();
+        rep.progress(0, 0, &format!("Looking up genres: {name}"));
+        let n = list.len();
+        // A game that wasn't matched, to show what the names look like.
+        let mut example: Option<String> = None;
+        let mut matched = 0;
         if systems::is_arcade(&sys) {
             // Arcade sets: MAME's category list, by set name.
             let map = catver.get_or_insert_with(|| {
@@ -435,10 +455,16 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
             });
             let map = match map {
                 Ok(Some(m)) => m,
-                Ok(None) => continue,
+                Ok(None) => {
+                    out.lines
+                        .push(format!("{name}: MAME's category list wasn't found online"));
+                    continue;
+                }
                 Err(e) => {
-                    rep.log(format!("Couldn't download MAME's category list: {e}"));
-                    failed.push((systems::name_of(&sys).to_string(), e.clone()));
+                    out.lines.push(format!(
+                        "{name}: couldn't download MAME's category list ({e})"
+                    ));
+                    failed.push((name, e.clone()));
                     continue;
                 }
             };
@@ -447,24 +473,37 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
                 let set = crate::naming::strip_copy_number(&r.stem)
                     .unwrap_or_else(|| r.stem.clone())
                     .to_lowercase();
-                if let Some(g) = map.get(&set) {
-                    lib.set_genre(r.id, Some(g))?;
-                    found += 1;
+                match map.get(&set) {
+                    Some(g) => {
+                        lib.set_genre(r.id, Some(g))?;
+                        matched += 1;
+                    }
+                    None => {
+                        example.get_or_insert_with(|| r.stem.clone());
+                    }
                 }
             }
             lib.commit()?;
+            out.found += matched;
+            let mut line = format!("{name}: {matched} of {n} (MAME list of {})", map.len());
+            if let (Some(e), true) = (&example, matched < n) {
+                line += &format!(", e.g. not found: {e}");
+            }
+            out.lines.push(line);
             continue;
         }
         let map = match genre_map(&cache, &sys, fetch) {
             Ok(Some(m)) => m,
-            // No genre list exists for this system.
-            Ok(None) => continue,
-            Err(e) => {
-                rep.log(format!(
-                    "Couldn't download the genre list for {}: {e}",
-                    systems::name_of(&sys)
+            Ok(None) => {
+                out.lines.push(format!(
+                    "{name}: {n} game(s), no free genre list for this system"
                 ));
-                failed.push((systems::name_of(&sys).to_string(), e));
+                continue;
+            }
+            Err(e) => {
+                out.lines
+                    .push(format!("{name}: couldn't download the genre list ({e})"));
+                failed.push((name, e));
                 continue;
             }
         };
@@ -474,24 +513,38 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
                 Some(c) => crate::dats::candidate_crcs(&lib.abspath(&r.path), c),
                 None => vec![],
             };
-            if let Some(g) = map.get(&crcs, &[&r.stem, r.display_name()]) {
-                lib.set_genre(r.id, Some(g))?;
-                found += 1;
+            match map.get(&crcs, &[&r.stem, r.display_name()]) {
+                Some(g) => {
+                    lib.set_genre(r.id, Some(g))?;
+                    matched += 1;
+                }
+                None => {
+                    example.get_or_insert_with(|| r.stem.clone());
+                }
             }
         }
         lib.commit()?;
+        out.found += matched;
+        let mut line = format!(
+            "{name}: {matched} of {n} (list of {})",
+            map.name.len().max(map.crc.len())
+        );
+        if let (Some(e), true) = (&example, matched < n) {
+            line += &format!(", e.g. not found: {e}");
+        }
+        out.lines.push(line);
     }
-    if found > 0 {
-        rep.log(format!("Found genres for {found} game(s)."));
+    if out.found > 0 {
+        rep.log(format!("Found genres for {} game(s).", out.found));
     }
-    if found == 0 && !failed.is_empty() {
+    if out.found == 0 && !failed.is_empty() {
         let (sys, why) = &failed[0];
         return Err(crate::Error::Other(format!(
             "Couldn't download the genre lists for {} system(s) ({sys}: {why}).",
             failed.len()
         )));
     }
-    Ok(found)
+    Ok(out)
 }
 
 #[cfg(test)]
