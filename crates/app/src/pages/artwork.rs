@@ -154,7 +154,7 @@ impl RomApp {
                         .or_default() += 1;
                 }
                 let mut by_sys: Vec<_> = by_sys.into_iter().collect();
-                by_sys.sort_by(|a, b| b.1.cmp(&a.1));
+                by_sys.sort_by_key(|e| std::cmp::Reverse(e.1));
                 egui::CollapsingHeader::new(format!("Not found, by system ({})", by_sys.len()))
                     .show(ui, |ui| {
                         for (sys, n) in &by_sys {
