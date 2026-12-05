@@ -130,6 +130,9 @@ impl RomApp {
                 ))
                 .strong(),
             );
+            if r.genres > 0 {
+                ui.label(format!("Genres from ScreenScraper: {} game(s)", r.genres));
+            }
             if let Some(s) = &r.stopped {
                 ui.colored_label(crate::widgets::err_color(ui), format!("Stopped: {s}"));
             }

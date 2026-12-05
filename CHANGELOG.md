@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.19
+
+### Fixed
+- **Arcade games filed under consoles.** An arcade set can hold a chip dump
+  whose file ending matches a console (.ngp, .int, .col, .a52), so sets
+  like "esprade" or "blaster" went to Intellivision, ColecoVision, Neo Geo
+  Pocket or Atari 5200. A zip that's mostly chip files is now treated as
+  arcade, and a zip in an arcade folder stays arcade. Tidy up → Names &
+  IDs moves sets that were filed wrongly before back to arcade.
+- **"001 Contra" kept its list number** unless most of its folder was
+  numbered. Numbers starting with zero ("01 ", "003 - ", "0042_") are now
+  always removed by the name fix; "007" games are left alone.
+
+### Added
+- **Genres from ScreenScraper:** when ScreenScraper looks up a game for
+  artwork and the game has no genre yet, its genre is saved too.
+
 ## 0.2.18
 
 ### Fixed

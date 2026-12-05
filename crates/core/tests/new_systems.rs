@@ -468,3 +468,57 @@ fn arcade_copy_numbers_come_off() {
     assert_eq!(res.trashed, 1);
     assert_eq!(lib.active().unwrap().len(), 1);
 }
+
+#[test]
+fn arcade_sets_are_not_console_games() {
+    use tabularium_core::dats::Dats;
+    use tabularium_core::rename::fix_library;
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    // A chip dump with a Neo Geo Pocket extension inside an arcade set.
+    let chips: &[(&str, &[u8])] = &[("bios.ngp", b"a"), ("sf2.03", b"b"), ("sf2.04", b"c")];
+    zip_with(&src.join("downloads/sf2.zip"), chips);
+    zip_with(&src.join("mame/sf2j.zip"), chips);
+    // A real Neo Geo Pocket game zip still goes to Neo Geo Pocket.
+    zip_with(
+        &src.join("downloads/Puzzle Game (World).zip"),
+        &[
+            ("Puzzle Game (World).ngp", b"ngp game"),
+            ("readme.txt", b"hi"),
+        ],
+    );
+    let lib = Library::create(&tmp.path().join("lib")).unwrap();
+    let opts = ImportOptions {
+        fetch: Some(fake_net()),
+        ..Default::default()
+    };
+    import(&lib, &[src], &opts, &Silent).unwrap();
+    let sys = |stem: &str| {
+        lib.active()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.stem == stem)
+            .map(|r| r.system)
+    };
+    assert!(systems::is_arcade(&sys("sf2").unwrap()), "{:?}", sys("sf2"));
+    assert!(
+        systems::is_arcade(&sys("sf2j").unwrap()),
+        "{:?}",
+        sys("sf2j")
+    );
+    assert_eq!(sys("Puzzle Game (World)").as_deref(), Some("ngp"));
+
+    // One misfiled by an older version is moved back by the name check.
+    let r = lib
+        .active()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.stem == "sf2")
+        .unwrap();
+    assert!(lib.relocate_rom(&r, "ngp", "sf2").unwrap());
+    let mut dats = Dats::new(lib.root.join("media/.cache"), fake_net());
+    let report = fix_library(&lib, Some(&mut dats), false, true, &Silent).unwrap();
+    assert_eq!(report.applied, 1, "{:?}", report.changes);
+    assert!(systems::is_arcade(&sys("sf2").unwrap()));
+    assert_eq!(sys("Puzzle Game (World)").as_deref(), Some("ngp"));
+}

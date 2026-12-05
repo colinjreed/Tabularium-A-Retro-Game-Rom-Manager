@@ -228,4 +228,40 @@ impl Scraper for ScreenScraper {
         };
         (self.fetch)(&url).map_err(|e| ScrapeError::Skip(e.to_string()))
     }
+
+    fn genre(&self, rom: &Rom) -> Option<String> {
+        game_genre(self.games.get(&rom.id)?.as_ref()?)
+    }
+}
+
+/// The main genre of a ScreenScraper game, in English if it has it.
+pub fn game_genre(game: &serde_json::Value) -> Option<String> {
+    let genres = game["genres"].as_array()?;
+    let main = genres
+        .iter()
+        .find(|g| g["principale"].as_str() == Some("1"))
+        .or_else(|| genres.first())?;
+    let names = main["noms"].as_array()?;
+    names
+        .iter()
+        .find(|n| n["langue"].as_str() == Some("en"))
+        .or_else(|| names.first())
+        .and_then(|n| n["text"].as_str())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn genre_from_game() {
+        let g = serde_json::json!({"genres": [
+            {"principale": "0", "noms": [{"langue": "en", "text": "Shooter"}]},
+            {"principale": "1", "noms": [{"langue": "fr", "text": "Plates-formes"}, {"langue": "en", "text": "Platform"}]}
+        ]});
+        assert_eq!(game_genre(&g).as_deref(), Some("Platform"));
+        assert_eq!(game_genre(&serde_json::json!({})), None);
+    }
 }
