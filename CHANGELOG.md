@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.17
+
+### Changed
+- **Genre lookup shows what it did for each system:** how many games it
+  matched, how big that system's list is, which systems have no list, and
+  an example of a game it couldn't match. There's a button to copy it.
+
 ## 0.2.16
 
 ### Fixed

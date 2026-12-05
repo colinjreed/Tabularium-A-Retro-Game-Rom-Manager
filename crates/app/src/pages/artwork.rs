@@ -108,9 +108,9 @@ impl RomApp {
             "Looking up genres",
             ctx,
             move |rep| match Library::open(&root).and_then(|lib| {
-                tabularium_core::metadata::enrich_genres(&lib, &default_fetcher(), rep)
+                tabularium_core::metadata::enrich_genres_report(&lib, &default_fetcher(), rep)
             }) {
-                Ok(n) => JobOutput::Genres(n),
+                Ok(r) => JobOutput::Genres(r),
                 Err(e) => JobOutput::Error(e.to_string()),
             },
         ));
