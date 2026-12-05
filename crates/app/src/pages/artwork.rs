@@ -146,6 +146,21 @@ impl RomApp {
                 );
             }
             if !r.missing_list.is_empty() {
+                // Where the misses are, most first.
+                let mut by_sys: std::collections::BTreeMap<&str, usize> = Default::default();
+                for m in &r.missing_list {
+                    *by_sys
+                        .entry(m.split(" / ").next().unwrap_or(""))
+                        .or_default() += 1;
+                }
+                let mut by_sys: Vec<_> = by_sys.into_iter().collect();
+                by_sys.sort_by(|a, b| b.1.cmp(&a.1));
+                egui::CollapsingHeader::new(format!("Not found, by system ({})", by_sys.len()))
+                    .show(ui, |ui| {
+                        for (sys, n) in &by_sys {
+                            ui.label(format!("{}: {n}", tabularium_core::systems::name_of(sys)));
+                        }
+                    });
                 egui::CollapsingHeader::new(format!("Not found ({})", r.missing_list.len())).show(
                     ui,
                     |ui| {

@@ -274,13 +274,13 @@ fn genre_url(system: &str) -> Option<String> {
 }
 
 /// Download (or read from the cache) a list, parsed. Falls back to an old
-/// cached copy when the download fails.
+/// cached copy when the download fails. Ok(None): there is no such list.
 fn cached<T: serde::Serialize + serde::de::DeserializeOwned>(
     path: &Path,
     url: &str,
     fetch: &Fetcher,
     parse: impl Fn(&str) -> T,
-) -> Option<T> {
+) -> std::result::Result<Option<T>, String> {
     let read = || {
         fs::read(path)
             .ok()
@@ -288,7 +288,7 @@ fn cached<T: serde::Serialize + serde::de::DeserializeOwned>(
     };
     if fresh(path) {
         if let Some(m) = read() {
-            return Some(m);
+            return Ok(Some(m));
         }
     }
     match fetch(url) {
@@ -296,22 +296,32 @@ fn cached<T: serde::Serialize + serde::de::DeserializeOwned>(
             let map = parse(&String::from_utf8_lossy(&body));
             let _ = fs::create_dir_all(path.parent().unwrap());
             let _ = fs::write(path, serde_json::to_vec(&map).unwrap());
-            Some(map)
+            Ok(Some(map))
         }
-        _ => read(),
+        Ok(None) => Ok(None),
+        Err(e) => read().map(Some).ok_or_else(|| e.to_string()),
     }
 }
 
-fn genre_map(cache: &Path, system: &str, fetch: &Fetcher) -> Option<GenreMap> {
-    let url = genre_url(system)?;
+fn genre_map(
+    cache: &Path,
+    system: &str,
+    fetch: &Fetcher,
+) -> std::result::Result<Option<GenreMap>, String> {
+    let Some(url) = genre_url(system) else {
+        return Ok(None);
+    };
     let path = cache.join("genre").join(format!("{system}.v2.json"));
-    cached(&path, &url, fetch, parse_genre_dat).or_else(|| {
+    cached(&path, &url, fetch, parse_genre_dat).or_else(|e| {
         // An older app's copy: by checksum only, but better than nothing.
-        let old = fs::read(cache.join("genre").join(format!("{system}.json"))).ok()?;
-        Some(GenreMap {
-            crc: serde_json::from_slice(&old).ok()?,
+        let old = fs::read(cache.join("genre").join(format!("{system}.json")))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .ok_or(e)?;
+        Ok(Some(GenreMap {
+            crc: old,
             name: HashMap::new(),
-        })
+        }))
     })
 }
 
@@ -401,8 +411,9 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
         by_sys.entry(r.system.clone()).or_default().push(r);
     }
     let mut found = 0;
-    let mut catver: Option<Option<HashMap<String, String>>> = None;
-    let mut failed = 0;
+    let mut catver: Option<std::result::Result<Option<HashMap<String, String>>, String>> = None;
+    // Lists that couldn't be downloaded: (system, why).
+    let mut failed: Vec<(String, String)> = vec![];
     for (sys, list) in by_sys {
         if rep.cancelled() {
             break;
@@ -422,10 +433,14 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
                     parse_catver,
                 )
             });
-            let Some(map) = map else {
-                rep.log("Couldn't download MAME's category list; try again later.".into());
-                failed += 1;
-                continue;
+            let map = match map {
+                Ok(Some(m)) => m,
+                Ok(None) => continue,
+                Err(e) => {
+                    rep.log(format!("Couldn't download MAME's category list: {e}"));
+                    failed.push((systems::name_of(&sys).to_string(), e.clone()));
+                    continue;
+                }
             };
             lib.begin()?;
             for r in list {
@@ -440,16 +455,18 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
             lib.commit()?;
             continue;
         }
-        if genre_url(&sys).is_none() {
-            continue;
-        }
-        let Some(map) = genre_map(&cache, &sys, fetch) else {
-            rep.log(format!(
-                "Couldn't download the genre list for {}; try again later.",
-                systems::name_of(&sys)
-            ));
-            failed += 1;
-            continue;
+        let map = match genre_map(&cache, &sys, fetch) {
+            Ok(Some(m)) => m,
+            // No genre list exists for this system.
+            Ok(None) => continue,
+            Err(e) => {
+                rep.log(format!(
+                    "Couldn't download the genre list for {}: {e}",
+                    systems::name_of(&sys)
+                ));
+                failed.push((systems::name_of(&sys).to_string(), e));
+                continue;
+            }
         };
         lib.begin()?;
         for r in list {
@@ -467,9 +484,11 @@ pub fn enrich_genres(lib: &Library, fetch: &Fetcher, rep: &dyn Reporter) -> Resu
     if found > 0 {
         rep.log(format!("Found genres for {found} game(s)."));
     }
-    if found == 0 && failed > 0 {
+    if found == 0 && !failed.is_empty() {
+        let (sys, why) = &failed[0];
         return Err(crate::Error::Other(format!(
-            "Couldn't download the genre lists ({failed} system(s)). Check the internet connection and try again."
+            "Couldn't download the genre lists for {} system(s) ({sys}: {why}).",
+            failed.len()
         )));
     }
     Ok(found)
