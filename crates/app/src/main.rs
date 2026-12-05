@@ -7,6 +7,8 @@ mod awake;
 mod jobs;
 mod pages;
 mod settings;
+#[cfg(test)]
+mod tests;
 mod themes;
 mod widgets;
 

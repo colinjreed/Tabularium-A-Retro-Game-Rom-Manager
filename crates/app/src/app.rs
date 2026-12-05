@@ -32,7 +32,7 @@ impl Page {
     ];
 
     /// (pixel icon, emoji, name)
-    fn label(self) -> (Icon, &'static str, &'static str) {
+    pub(crate) fn label(self) -> (Icon, &'static str, &'static str) {
         match self {
             Page::Library => (Icon::Library, "📚", "Library"),
             Page::Import => (Icon::Import, "📥", "Import"),
@@ -585,8 +585,9 @@ impl RomApp {
                           sorted by system.",
                 );
                 ui.horizontal(|ui| {
-                    ui.label("Folder name:");
-                    ui.text_edit_singleline(&mut self.new_library_name);
+                    let l = ui.label("Folder name:");
+                    ui.text_edit_singleline(&mut self.new_library_name)
+                        .labelled_by(l.id);
                 });
                 ui.label("Where to put it:");
                 if let Some(parent) = widgets::folder_field(

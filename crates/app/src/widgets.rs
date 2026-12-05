@@ -354,7 +354,7 @@ pub fn filter_editor(
                 .filter(|r| !spec.region_priority.iter().any(|x| x == **r))
                 .collect();
             if !missing.is_empty() {
-                egui::ComboBox::from_id_salt(format!("{id}-addregion"))
+                let combo = egui::ComboBox::from_id_salt(format!("{id}-addregion"))
                     .selected_text("Add a region…")
                     .show_ui(ui, |ui| {
                         for r in missing {
@@ -364,6 +364,7 @@ pub fn filter_editor(
                             }
                         }
                     });
+                crate::widgets::name_for_screen_readers(&combo.response, "Add a region");
             }
         }
     }
@@ -543,7 +544,7 @@ pub fn device_picker(
         .unwrap_or_else(|| none_label.to_string());
     let search_id = ui.make_persistent_id((id, "device-search"));
     let mut changed = false;
-    egui::ComboBox::from_id_salt(id)
+    let combo = egui::ComboBox::from_id_salt(id)
         .selected_text(text)
         .width(280.0)
         .height(420.0)
@@ -611,6 +612,7 @@ pub fn device_picker(
                 *value = p;
             }
         });
+    crate::widgets::name_for_screen_readers(&combo.response, "Device");
     changed
 }
 
@@ -682,6 +684,13 @@ pub fn file_uri(p: &std::path::Path) -> String {
     } else {
         format!("file://{s}")
     }
+}
+
+/// Give a widget a name for screen readers when it has no visible label,
+/// like a drop-down that only shows its current choice.
+pub fn name_for_screen_readers(resp: &egui::Response, name: &str) {
+    resp.ctx
+        .accesskit_node_builder(resp.id, |n| n.set_label(name));
 }
 
 #[cfg(test)]

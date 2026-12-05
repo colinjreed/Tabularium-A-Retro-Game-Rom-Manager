@@ -364,6 +364,8 @@ pub fn nav_item(ui: &mut Ui, selected: bool, icon: Icon, emoji: &str, text: &str
         FontId::new(super::fs(15.0), family),
         fg,
     );
+    // Name it for screen readers (and UI tests): it's painted, not a label.
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, text));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
