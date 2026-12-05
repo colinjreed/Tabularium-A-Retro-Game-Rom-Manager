@@ -31,6 +31,33 @@ cargo test --all
 
 The build on GitHub runs the same checks on Windows, macOS and Linux.
 
+### Screenshot tests
+
+`crates/app/src/tests.rs` also has screenshot tests of the library page in
+every theme. They need a Vulkan driver; on Linux, Mesa's software one works
+(`sudo apt install mesa-vulkan-drivers`):
+
+```sh
+cargo test -p tabularium --features snapshots
+```
+
+If a change to the look is on purpose, accept the new pictures with
+`UPDATE_SNAPSHOTS=1` in front of that command and commit the updated files
+in `crates/app/tests/snapshots`. When the check fails on GitHub, the
+differences are attached to the build as `snapshot-differences`.
+
+### Changelog and releases
+
+Each pull request adds what it changes to `CHANGELOG.md` under the version
+in `Cargo.toml` (the build checks that the section exists). Publishing a
+release on GitHub with the tag `vX.Y.Z` builds the downloads and fills in
+the release notes from the changelog.
+
+### Dependencies
+
+`cargo deny check` (run on every build) checks dependencies for security
+advisories, licenses and sources; see `deny.toml`.
+
 ## Where things live
 
 * `crates/core`: everything that isn't UI (system detection, the library

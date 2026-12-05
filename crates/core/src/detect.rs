@@ -305,6 +305,13 @@ pub fn sniff(path: &Path) -> Option<(&'static System, Confidence)> {
     None
 }
 
+/// A zip entry's file name, even when it isn't valid in its stated encoding.
+fn entry_name<R: std::io::Read>(f: &zip::read::ZipFile<'_, R>) -> String {
+    f.name()
+        .map(|n| n.into_owned())
+        .unwrap_or_else(|_| String::from_utf8_lossy(f.name_raw()).into_owned())
+}
+
 fn zip_system(path: &Path) -> (Option<&'static System>, &'static str) {
     let Ok(f) = File::open(path) else {
         return (None, "unreadable zip");
@@ -316,7 +323,7 @@ fn zip_system(path: &Path) -> (Option<&'static System>, &'static str) {
     for i in 0..z.len() {
         if let Ok(f) = z.by_index_raw(i) {
             if !f.is_dir() {
-                names.push(f.name().to_string());
+                names.push(entry_name(&f));
             }
         }
     }
@@ -363,7 +370,7 @@ pub fn zip_is_arcade_set(path: &Path) -> bool {
     let names: Vec<String> = (0..z.len())
         .filter_map(|i| {
             let f = z.by_index_raw(i).ok()?;
-            (!f.is_dir()).then(|| f.name().to_string())
+            (!f.is_dir()).then(|| entry_name(&f))
         })
         .collect();
     looks_like_arcade_set(&names)

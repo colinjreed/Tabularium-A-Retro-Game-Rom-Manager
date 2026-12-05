@@ -2,3 +2,7 @@
 **/*.rs.bk
 .DS_Store
 /dist/
+# Snapshot test output; only the accepted .png files are kept.
+crates/app/tests/snapshots/*.new.png
+crates/app/tests/snapshots/*.diff.png
+crates/app/tests/snapshots/*.old.png

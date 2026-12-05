@@ -322,7 +322,7 @@ impl RomApp {
                         );
                         ui.horizontal(|ui| {
                             ui.label("Games to include:");
-                            egui::ComboBox::from_id_salt("card-rule")
+                            let combo = egui::ComboBox::from_id_salt("card-rule")
                                 .selected_text(col.card_rule.label())
                                 .show_ui(ui, |ui| {
                                     for r in CardRule::ALL {
@@ -331,6 +331,10 @@ impl RomApp {
                                             .changed();
                                     }
                                 });
+                            crate::widgets::name_for_screen_readers(
+                                &combo.response,
+                                "Games to include",
+                            );
                         });
                     }
                     section(ui, "Firmware (folder layout)");
@@ -596,7 +600,7 @@ impl RomApp {
                 ui.horizontal(|ui| {
                     ui.label("Image to show:");
                     let current = col.art_kind.clone().unwrap_or_else(|| "boxart".into());
-                    egui::ComboBox::from_id_salt("art-kind")
+                    let combo = egui::ComboBox::from_id_salt("art-kind")
                         .selected_text(art_kind_label(&current))
                         .show_ui(ui, |ui| {
                             for k in ART_KINDS {
@@ -609,6 +613,7 @@ impl RomApp {
                                 }
                             }
                         });
+                    crate::widgets::name_for_screen_readers(&combo.response, "Image to show");
                 });
                 changed |= ui
                     .checkbox(

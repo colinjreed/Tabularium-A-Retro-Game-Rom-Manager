@@ -156,21 +156,22 @@ impl RomApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("System:");
-                            egui::ComboBox::from_id_salt("forced-system")
+                            let combo = egui::ComboBox::from_id_salt("forced-system")
                                 .selected_text(self.import.forced.and_then(systems::get).map(|s| s.display_name()).unwrap_or("Detect automatically"))
                                 .show_ui(ui, |ui| {
                                     ui.selectable_value(&mut self.import.forced, None, "Detect automatically");
                                     for s in systems::SYSTEMS {
                                         ui.selectable_value(&mut self.import.forced, Some(s.id), s.display_name());
                                     }
-                                })
-                                .response
+                                });
+                            crate::widgets::name_for_screen_readers(&combo.response, "System");
+                            combo.response
                                 .on_hover_text("Force every file to one system, for folders of .bin/.iso files that can't be detected.");
                         });
                         ui.checkbox(&mut self.import.official_names, "Rename to official names")
                             .on_hover_text("Looked up by each file's checksum in the No-Intro lists; also catches games filed under the wrong system.");
                         ui.checkbox(&mut self.import.strip_numbers, "Remove numbering like '003 - '")
-                            .on_hover_text("Only when most files in a folder are numbered, so titles like '1942' are kept.");
+                            .on_hover_text("Numbers starting with zero ('003 - ', '01 ') always; others only when most files in a folder are numbered, so titles like '1942' are kept.");
                         ui.checkbox(&mut self.import.keep_unknown, "Keep files I can't identify (in 'unsorted')");
                     });
 

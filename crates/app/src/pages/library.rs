@@ -267,7 +267,7 @@ impl RomApp {
         }
         ui.horizontal(|ui| {
             let genres = self.data.genres.clone();
-            egui::ComboBox::from_id_salt("genre-filter")
+            let combo = egui::ComboBox::from_id_salt("genre-filter")
                 .selected_text(
                     self.view
                         .genre
@@ -284,8 +284,9 @@ impl RomApp {
                         );
                     }
                 });
+            crate::widgets::name_for_screen_readers(&combo.response, "Genre");
             let tags = self.data.tags.clone();
-            egui::ComboBox::from_id_salt("tag-filter")
+            let combo = egui::ComboBox::from_id_salt("tag-filter")
                 .selected_text(
                     self.view
                         .tag
@@ -303,7 +304,8 @@ impl RomApp {
                         );
                     }
                 });
-            egui::ComboBox::from_id_salt("played-filter")
+            crate::widgets::name_for_screen_readers(&combo.response, "Tag");
+            let combo = egui::ComboBox::from_id_salt("played-filter")
                 .selected_text(self.view.played.label())
                 .show_ui(ui, |ui| {
                     for f in [
@@ -315,16 +317,18 @@ impl RomApp {
                         ui.selectable_value(&mut self.view.played, f, f.label());
                     }
                 });
+            crate::widgets::name_for_screen_readers(&combo.response, "Played");
             let mine = self.settings.my_devices.clone();
             widgets::device_picker(ui, "runs-on", &mut self.view.runs_on, &mine, "Any device");
             if self.view.runs_on.is_some() {
-                egui::ComboBox::from_id_salt("runs-filter")
+                let combo = egui::ComboBox::from_id_salt("runs-filter")
                     .selected_text(self.view.runs_filter.label())
                     .show_ui(ui, |ui| {
                         for f in RunsFilter::ALL {
                             ui.selectable_value(&mut self.view.runs_filter, f, f.label());
                         }
                     });
+                crate::widgets::name_for_screen_readers(&combo.response, "How well it runs");
             }
         });
     }
@@ -796,7 +800,7 @@ impl RomApp {
     fn add_to_card_menu(&mut self, ui: &mut Ui, ids: &[i64]) {
         let cards = self.data.cards.clone();
         let mut chosen = None;
-        egui::ComboBox::from_id_salt(("add-to-card", ids.len()))
+        let combo = egui::ComboBox::from_id_salt(("add-to-card", ids.len()))
             .selected_text("Add to SD card…")
             .show_ui(ui, |ui| {
                 if cards.is_empty() {
@@ -808,6 +812,7 @@ impl RomApp {
                     }
                 }
             });
+        crate::widgets::name_for_screen_readers(&combo.response, "Add to SD card");
         if let Some(c) = chosen {
             self.add_to_card(&c, ids);
         }
@@ -850,7 +855,7 @@ impl RomApp {
                 .collect();
             if !existing.is_empty() {
                 let mut pick = None;
-                egui::ComboBox::from_id_salt(("tag-pick", ids.len()))
+                let combo = egui::ComboBox::from_id_salt(("tag-pick", ids.len()))
                     .selected_text("Existing…")
                     .width(90.0)
                     .show_ui(ui, |ui| {
@@ -860,6 +865,7 @@ impl RomApp {
                             }
                         }
                     });
+                crate::widgets::name_for_screen_readers(&combo.response, "Pick a tag");
                 if let Some(t) = pick {
                     self.add_tag(ids, &t);
                 }

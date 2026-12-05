@@ -108,18 +108,20 @@ impl RomApp {
             .num_columns(2)
             .spacing([10.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Username");
-                ui.text_edit_singleline(&mut c.user);
+                let l = ui.label("Username");
+                ui.text_edit_singleline(&mut c.user).labelled_by(l.id);
                 ui.end_row();
-                ui.label("Password");
-                ui.add(egui::TextEdit::singleline(&mut c.password).password(true));
+                let l = ui.label("Password");
+                ui.add(egui::TextEdit::singleline(&mut c.password).password(true))
+                    .labelled_by(l.id);
                 ui.end_row();
                 if !builtin {
-                    ui.label("Developer ID");
-                    ui.text_edit_singleline(&mut c.dev_id);
+                    let l = ui.label("Developer ID");
+                    ui.text_edit_singleline(&mut c.dev_id).labelled_by(l.id);
                     ui.end_row();
-                    ui.label("Developer password");
-                    ui.add(egui::TextEdit::singleline(&mut c.dev_password).password(true));
+                    let l = ui.label("Developer password");
+                    ui.add(egui::TextEdit::singleline(&mut c.dev_password).password(true))
+                        .labelled_by(l.id);
                     ui.end_row();
                 }
             });

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.20
+
+### Security
+- Updated the zip and SQLite libraries past several published security
+  advisories (none affected how Tabularium reads zips, but the fixed
+  versions are safer).
+
+### Changed
+- **Screen readers** can now name every sidebar page, drop-down and text
+  box (they were painted without names before).
+- Release notes on GitHub now come from this changelog.
+
+### Behind the scenes
+- UI tests click through every page, and screenshot tests compare every
+  theme against saved pictures, so layout and theme glitches are caught
+  before a release.
+- Dependencies are checked for security advisories and licenses on every
+  build, and Dependabot keeps them up to date.
+
 ## 0.2.19
 
 ### Fixed

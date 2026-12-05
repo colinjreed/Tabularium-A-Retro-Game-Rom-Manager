@@ -198,7 +198,7 @@ impl RomApp {
             );
             ui.horizontal(|ui| {
                 ui.label("Firmware:");
-                egui::ComboBox::from_id_salt("bios-profile")
+                let combo = egui::ComboBox::from_id_salt("bios-profile")
                     .selected_text(
                         profiles::get(&self.bios.card_profile)
                             .map(|p| p.label)
@@ -213,6 +213,7 @@ impl RomApp {
                             );
                         }
                     });
+                crate::widgets::name_for_screen_readers(&combo.response, "Firmware");
             });
             let start = self.settings.last_card_folder.clone();
             if let Some(card_dir) = widgets::folder_field(

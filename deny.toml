@@ -1,0 +1,50 @@
+# cargo-deny: checks every dependency for known security problems, licenses
+# we can't ship, and crates from unknown places. Run with `cargo deny check`.
+
+[graph]
+# Only what ships matters; build tools and test helpers aren't distributed.
+exclude-dev = true
+
+[advisories]
+# Known vulnerabilities fail the build; unmaintained crates are reported
+# only when we use them directly.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# Keep in step with about.toml (used to build the license file in releases).
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "CC0-1.0",
+    "NCSA",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "CDLA-Permissive-2.0",
+    "LGPL-2.1-or-later",
+    "GPL-3.0-or-later",
+]
+confidence-threshold = 0.9
+# The list is shared with about.toml, so some entries may be unused.
+unused-allowed-license = "allow"
+
+[bans]
+# Duplicate versions come from egui/winit's own dependencies and can't be
+# fixed here, so they're allowed rather than listed on every build.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

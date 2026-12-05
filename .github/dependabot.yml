@@ -1,0 +1,27 @@
+# Keeps dependencies up to date with small, regular pull requests.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # One pull request for all minor and patch updates; bigger version jumps
+    # (like a new egui release) get their own, since they may need code changes.
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    # egui, eframe, egui_extras and egui_kittest must move together.
+    ignore:
+      - dependency-name: "egui*"
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      - dependency-name: eframe
+        update-types: [version-update:semver-major, version-update:semver-minor]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
