@@ -197,13 +197,38 @@ pub struct GenreMap {
     pub crc: HashMap<String, String>,
     /// Lower-case game name ("3 ninjas kick back (usa)") -> genre.
     pub name: HashMap<String, String>,
+    /// Title key ("3ninjaskickback") -> genre, built after loading: matches
+    /// names without region tags or with different capitals.
+    #[serde(skip)]
+    pub key: HashMap<String, String>,
 }
 
 impl GenreMap {
-    fn get(&self, crcs: &[String], names: &[&str]) -> Option<&String> {
-        crcs.iter()
-            .find_map(|c| self.crc.get(c))
-            .or_else(|| names.iter().find_map(|n| self.name.get(&n.to_lowercase())))
+    pub fn with_keys(mut self) -> Self {
+        for (n, g) in &self.name {
+            let k = crate::naming::parse(n).key;
+            if !k.is_empty() {
+                self.key.entry(k).or_insert_with(|| g.clone());
+            }
+        }
+        self
+    }
+
+    pub fn get(&self, crcs: &[String], names: &[&str]) -> Option<&String> {
+        if let Some(g) = crcs.iter().find_map(|c| self.crc.get(c)) {
+            return Some(g);
+        }
+        if let Some(g) = names.iter().find_map(|n| self.name.get(&n.to_lowercase())) {
+            return Some(g);
+        }
+        // By title alone, then without "003 - " style list numbering.
+        names.iter().find_map(|n| {
+            let by_key = |s: &str| {
+                let k = crate::naming::parse(s).key;
+                (!k.is_empty()).then(|| self.key.get(&k)).flatten()
+            };
+            by_key(n).or_else(|| crate::dats::strip_numbering(n).and_then(|s| by_key(&s)))
+        })
     }
 }
 
@@ -312,17 +337,18 @@ fn genre_map(
         return Ok(None);
     };
     let path = cache.join("genre").join(format!("{system}.v2.json"));
-    cached(&path, &url, fetch, parse_genre_dat).or_else(|e| {
+    let map = cached(&path, &url, fetch, parse_genre_dat).or_else(|e| {
         // An older app's copy: by checksum only, but better than nothing.
         let old = fs::read(cache.join("genre").join(format!("{system}.json")))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .ok_or(e)?;
-        Ok(Some(GenreMap {
+        Ok::<_, String>(Some(GenreMap {
             crc: old,
-            name: HashMap::new(),
+            ..Default::default()
         }))
-    })
+    })?;
+    Ok(map.map(GenreMap::with_keys))
 }
 
 /// Fill in genres for ROMs that don't have one yet. Returns how many were found.
@@ -580,6 +606,18 @@ game (
 	rom ( name "monkey2.scummvm" size 7 crc 0 )
 )
 "#;
+        let g = parse_genre_dat(
+            "game (\n\tcomment \"007 - The World Is Not Enough (USA, Europe)\"\n\tgenre \"Shooter\"\n\trom ( crc 11111111 )\n)\n\
+             game (\n\tcomment \"Contra (USA)\"\n\tgenre \"Run & Gun\"\n\trom ( crc 22222222 )\n)\n",
+        )
+        .with_keys();
+        assert_eq!(
+            g.get(&[], &["007 - The World is Not Enough"]).unwrap(),
+            "Shooter"
+        );
+        assert_eq!(g.get(&[], &["001 Contra"]).unwrap(), "Run & Gun");
+        assert_eq!(g.get(&[], &["Contra (Japan)"]).unwrap(), "Run & Gun");
+        assert!(g.get(&[], &["Super Contra"]).is_none());
         let g = parse_genre_dat(
             "game (\n\tcomment \"3 Ninjas Kick Back (USA)\"\n\tgenre \"Platform\"\n\trom ( crc F2EE11F9 )\n)\n",
         );

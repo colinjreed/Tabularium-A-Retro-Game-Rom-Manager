@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.18
+
+### Fixed
+- **Genre lookup matched almost nothing** when file names weren't exactly
+  the official ones. It now also matches by title alone, ignoring region
+  and other tags and capitals, and with "001 " style list numbering
+  removed: "001 Contra" and "0003 Mortal Kombat 3" now find their genres.
+
 ## 0.2.17
 
 ### Changed
