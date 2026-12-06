@@ -85,6 +85,38 @@ Tell Tabularium which handheld a card is for and it handles the fiddly bits:
 
 ![Setting up an SD card](docs/screenshots/sd-card.png)
 
+## BIOS files, sorted
+
+Some systems won't start a single game without a copy of the original
+console's startup software, its BIOS: PlayStation, Sega CD, Saturn,
+Dreamcast, Neo Geo and about 45 others. They're the fussiest files in the
+hobby. The name has to be exact, the version has to be one the emulator
+accepts, and the folder it goes in changes from firmware to firmware.
+Tabularium sorts out all three:
+
+* **Recognised by what's inside, not by name.** Point *Import BIOS files*
+  at a folder of files called whatever. Each one is fingerprinted (its MD5
+  checksum) and compared with libretro's list of known-good dumps, then
+  filed under the exact name emulators look for, so `ps1 bios usa.bin`
+  becomes `scph5501.bin`. A file with the right name but the wrong
+  fingerprint (a bad dump or the wrong revision) is flagged and left out.
+  The handful of files that have no single correct version, like the Xbox
+  files xemu needs, are matched by name.
+* **Needed, or just nice to have?** The BIOS page lists the systems in
+  your library that use a BIOS and whether you have it. *Required* means
+  games won't boot without it. *Optional* means the emulator has a
+  built-in stand-in, but the real thing is more compatible.
+* **Onto the card, in the right place.** *Copy to card* adds the BIOS
+  files for the systems on that card, in the folder its firmware expects:
+  `BIOS/` on Onion OS, `MUOS/bios/` on muOS, `bios/` on Knulli and
+  Batocera, and so on.
+* **Check a card you already have.** Choose any SD card and its firmware,
+  and Tabularium tells you what's there, what's missing, what's the wrong
+  version, and what's sitting in the wrong folder.
+
+Tabularium doesn't include or download BIOS files: dump them from consoles
+you own.
+
 ## Playing, not just organising
 
 * **🎲 Surprise me** picks a random game you haven't played yet.

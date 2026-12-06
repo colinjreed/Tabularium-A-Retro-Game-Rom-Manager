@@ -4,7 +4,7 @@
 
 ### Changed
 - **A friendlier README** with new screenshots of the library, Tidy up,
-  SD cards and the themes.
+  SD cards and the themes, and a section on how BIOS files are handled.
 - The SD card name box can be read out by screen readers.
 
 ### Behind the scenes
