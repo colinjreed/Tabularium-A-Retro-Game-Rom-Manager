@@ -31,6 +31,22 @@ cargo test --all
 
 The build on GitHub runs the same checks on Windows, macOS and Linux.
 
+### Build notes
+
+* On Linux the app needs the usual desktop libraries (X11 or Wayland,
+  `libxkbcommon-x11`, OpenGL), and file dialogs use the XDG desktop portal.
+  Without a portal, type or paste paths into the folder boxes instead.
+* A library can be opened from the command line: `tabularium /path/to/LIBRARY`.
+* ScreenScraper needs developer credentials. Release downloads have them
+  built in from the `SCREENSCRAPER_DEVID` and `SCREENSCRAPER_DEVPASSWORD`
+  repository secrets. For your own builds, request credentials on the
+  ScreenScraper forum and enter them in Settings, or set those variables
+  while building or running. `SCREENSCRAPER_USER` and
+  `SCREENSCRAPER_PASSWORD` fill in the account. Requests stay at least 1.1
+  seconds apart and stop on quota errors; please keep it that way.
+* Each download includes the licenses of the libraries and fonts it's
+  built with (`packaging/licenses.sh`, using cargo-about).
+
 ### Screenshot tests
 
 `crates/app/src/tests.rs` also has screenshot tests of the library page in
@@ -45,6 +61,14 @@ If a change to the look is on purpose, accept the new pictures with
 `UPDATE_SNAPSHOTS=1` in front of that command and commit the updated files
 in `crates/app/tests/snapshots`. When the check fails on GitHub, the
 differences are attached to the build as `snapshot-differences`.
+
+The README pictures in `docs/screenshots` are made the same way, from a
+library of your own (it's copied first, so it isn't changed):
+
+```sh
+TABULARIUM_DEMO_LIBRARY="/path/to/ROM Library" \
+    cargo test -p tabularium --features snapshots -- --ignored readme_screenshots
+```
 
 ### Changelog and releases
 

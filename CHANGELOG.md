@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+### Changed
+- **A friendlier README** with new screenshots of the library, Tidy up,
+  SD cards and the themes.
+- The SD card name box can be read out by screen readers.
+
+### Behind the scenes
+- The README screenshots can be remade from any library with one command
+  (see CONTRIBUTING.md).
+
 ## 0.2.20
 
 ### Security

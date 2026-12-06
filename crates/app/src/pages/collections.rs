@@ -248,13 +248,14 @@ impl RomApp {
         let mut changed = false;
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Name").strong());
+            let l = ui.label(RichText::new("Name").strong());
             changed |= ui
                 .add(
                     egui::TextEdit::singleline(&mut col.name)
                         .desired_width(240.0)
                         .font(egui::TextStyle::Heading),
                 )
+                .labelled_by(l.id)
                 .changed();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Delete…").clicked() {
