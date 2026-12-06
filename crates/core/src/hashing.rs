@@ -91,11 +91,11 @@ pub fn md5_file(path: &Path) -> io::Result<String> {
         }
         h.update(&buf[..n]);
     }
-    Ok(format!("{:x}", h.finalize()))
+    Ok(hex(&h.finalize()))
 }
 
 pub fn md5_bytes(data: &[u8]) -> String {
-    format!("{:x}", Md5::digest(data))
+    hex(&Md5::digest(data))
 }
 
 /// CRC of a game folder: every file's relative path and contents, in order.
@@ -128,4 +128,21 @@ fn dir_crc(dir: &Path) -> io::Result<(String, u64)> {
         }
     }
     Ok((format!("{:08x}", h.finalize()), size))
+}
+
+/// Lower-case hex, as BIOS lists write MD5 checksums.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn md5_matches_the_standard() {
+        assert_eq!(super::md5_bytes(b""), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(
+            super::md5_bytes(b"The quick brown fox jumps over the lazy dog"),
+            "9e107d9d372bb6826bd81d3542a419d6"
+        );
+    }
 }
