@@ -123,3 +123,105 @@ fn theme_snapshots() {
     results.add(h.try_snapshot("welcome"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Remakes the README screenshots in `docs/screenshots` from a library of
+/// your own (it's copied first, so it isn't changed):
+///
+/// ```sh
+/// TABULARIUM_DEMO_LIBRARY="/path/to/ROM Library" \
+///     cargo test -p tabularium --features snapshots -- --ignored readme_screenshots
+/// ```
+#[cfg(feature = "snapshots")]
+#[test]
+#[ignore = "needs a demo library; run by hand to update the README pictures"]
+fn readme_screenshots() {
+    use image::imageops::{overlay, resize, FilterType};
+    let _g = one_at_a_time();
+    let src = std::env::var_os("TABULARIUM_DEMO_LIBRARY")
+        .expect("set TABULARIUM_DEMO_LIBRARY to a library folder");
+    // Copied to a fixed path, since the path shows in the sidebar.
+    let lib = std::env::temp_dir().join("ROM Library");
+    let _ = std::fs::remove_dir_all(&lib);
+    copy_dir(Path::new(&src), &lib);
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
+    let save = |img: &image::RgbaImage, name: &str| {
+        image::DynamicImage::ImageRgba8(img.clone())
+            .to_rgb8()
+            .save(out.join(format!("{name}.png")))
+            .unwrap();
+    };
+    let shot = |theme: ThemeId, setup: &dyn Fn(&mut Harness<'static, RomApp>)| {
+        let mut h = app_harness(Some(lib.clone()), theme);
+        h.run();
+        setup(&mut h);
+        h.run();
+        // No mouse pointer or hover highlight in the picture.
+        h.event(egui::Event::PointerGone);
+        h.run();
+        h.render().unwrap()
+    };
+    let select = |h: &mut Harness<'static, RomApp>, stem: &str| {
+        let app = h.state_mut();
+        let id = app
+            .data
+            .roms
+            .iter()
+            .find(|r| r.stem.starts_with(stem))
+            .unwrap()
+            .id;
+        app.view.selected.insert(id);
+    };
+    let open_page = |h: &mut Harness<'static, RomApp>, page: &str| {
+        h.get_all_by_role_and_label(Role::Button, page)
+            .next()
+            .unwrap()
+            .click();
+        h.run();
+    };
+
+    save(
+        &shot(ThemeId::Standard, &|h| select(h, "Sonic The Hedgehog (")),
+        "library",
+    );
+    save(
+        &shot(ThemeId::Standard, &|h| {
+            open_page(h, "SD cards");
+            h.get_by_label_contains("My handheld").click();
+        }),
+        "sd-card",
+    );
+    save(
+        &shot(ThemeId::Standard, &|h| open_page(h, "Tidy up")),
+        "tidy-up",
+    );
+
+    // Four themes in a 2×2 grid.
+    let themes = [
+        (ThemeId::Nes, "Super Metroid"),
+        (ThemeId::GameBoy, "Pokemon - Red"),
+        (ThemeId::AtomicPurple, "Golden Sun"),
+        (ThemeId::Cyberpunk, "Chrono Trigger"),
+    ];
+    let mut grid = image::RgbaImage::from_pixel(1280 + 12, 820 + 12, image::Rgba([0, 0, 0, 0]));
+    for (i, (theme, game)) in themes.into_iter().enumerate() {
+        let img = shot(theme, &|h| select(h, game));
+        let small = resize(&img, 640, 410, FilterType::Lanczos3);
+        let (x, y) = ((i % 2) as i64 * 652, (i / 2) as i64 * 422);
+        overlay(&mut grid, &small, x, y);
+    }
+    grid.save(out.join("themes.png")).unwrap();
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
+#[cfg(feature = "snapshots")]
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copy_dir(&p, &to.join(e.file_name()));
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).unwrap();
+        }
+    }
+}
