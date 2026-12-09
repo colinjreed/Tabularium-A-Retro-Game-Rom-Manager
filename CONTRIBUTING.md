@@ -77,6 +77,10 @@ in `Cargo.toml` (the build checks that the section exists). Publishing a
 release on GitHub with the tag `vX.Y.Z` builds the downloads and fills in
 the release notes from the changelog.
 
+Keep `README.md` in step: when a pull request adds or changes something a
+user would notice, update the README section it belongs to (and its
+screenshots if they no longer match) in the same pull request.
+
 ### Dependencies
 
 `cargo deny check` (run on every build) checks dependencies for security
