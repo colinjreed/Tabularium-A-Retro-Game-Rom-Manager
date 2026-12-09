@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+### Behind the scenes
+- Claude Code sessions on this repository can read and update the
+  project's Notion page without asking each time.
+- CONTRIBUTING.md asks for the README to be updated alongside each change.
+
 ## 0.3.1
 
 ### Security
