@@ -2,6 +2,11 @@
 
 ## 0.3.1
 
+### Security
+- Updated the JSON library past three newly published security advisories
+  (Tabularium only reads JSON it wrote itself or got from artwork sites,
+  but the fixed version is safer).
+
 ### Added
 - **RomM as a destination.** Pick "RomM (server library)" as the firmware
   for a card, choose your RomM library folder (the one holding `roms/` and
