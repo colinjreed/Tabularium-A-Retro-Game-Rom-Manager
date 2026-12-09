@@ -485,6 +485,7 @@ impl Writer<'_> {
 fn folder_game_name(profile: &Profile, system: &str, stem: &str, dir: &Path) -> String {
     match (system, profile.id) {
         ("scummvm", _) => format!("{stem}.scummvm"),
+        (_, "romm") => file_name(dir),
         ("dos", "batocera") => format!("{stem}.pc"),
         _ => file_name(dir),
     }
@@ -563,7 +564,7 @@ pub fn export(
                      sys: &systems::System,
                      entry_rel: &str|
      -> Result<Option<String>> {
-        if !opts.art {
+        if !opts.art || !profile.art {
             return Ok(None);
         }
         let media = lib.media(rom.id)?;
@@ -593,11 +594,28 @@ pub fn export(
             continue;
         };
         let sys_dir = profile.rom_dir(sys, overrides);
-        let multidisc = col.multidisc_m3u
-            && sys.disc_based
-            && unit.len() > 1
-            && unit.iter().all(|r| r.disc.is_some());
-        if multidisc {
+        let multidisc = sys.disc_based && unit.len() > 1 && unit.iter().all(|r| r.disc.is_some());
+        if multidisc && profile.folder_per_game() {
+            // RomM: one folder per game, discs inside, with a playlist
+            // RomM uses to launch them in order.
+            let base = naming::strip_disc(&first.stem);
+            let dir = format!("{sys_dir}/{base}");
+            let mut lines = vec![];
+            for r in unit {
+                for f in lib.abspaths(r) {
+                    w.copy(&f, &format!("{dir}/{}", file_name(&f)))?;
+                }
+                lines.push(r.file_name().to_string());
+            }
+            if col.multidisc_m3u {
+                w.write(
+                    &format!("{dir}/{base}.m3u"),
+                    (lines.join("\n") + "\n").as_bytes(),
+                )?;
+            }
+            continue;
+        }
+        if multidisc && col.multidisc_m3u {
             let base = naming::strip_disc(&first.stem);
             let hidden = format!("{sys_dir}/.{base}");
             let mut lines = vec![];
@@ -622,7 +640,13 @@ pub fn export(
         }
         for r in unit {
             let mut main_name = r.file_name().to_string();
-            for f in lib.abspaths(r) {
+            let paths = lib.abspaths(r);
+            // A game made of several loose files (a .cue and its tracks)
+            // gets a folder of its own where the layout wants one.
+            let game_dir = (profile.folder_per_game()
+                && paths.iter().filter(|f| !f.is_dir()).count() > 1)
+                .then(|| format!("{sys_dir}/{}", r.stem));
+            for f in paths {
                 if f.is_dir() {
                     main_name = folder_game_name(profile, sys.id, &r.stem, &f);
                     if sys.id == "scummvm" && crate::folder_games::scummvm_id(&f).is_none() {
@@ -635,12 +659,17 @@ pub fn export(
                     continue;
                 }
                 let name = file_name(&f);
-                if name.contains(FAT_BAD) {
+                if let Some(dir) = &game_dir {
+                    w.copy(&f, &format!("{dir}/{name}"))?;
+                    continue;
+                }
+                if profile.is_card() && name.contains(FAT_BAD) {
                     warnings.insert(format!("'{name}' has characters FAT/exFAT cards reject"));
                 }
-                if fs::metadata(&f)
-                    .map(|m| m.len() > FAT32_MAX)
-                    .unwrap_or(false)
+                if profile.is_card()
+                    && fs::metadata(&f)
+                        .map(|m| m.len() > FAT32_MAX)
+                        .unwrap_or(false)
                 {
                     warnings.insert(format!(
                         "'{name}' is over 4 GB: the card must be exFAT, not FAT32"

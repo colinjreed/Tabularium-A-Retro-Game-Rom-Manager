@@ -368,6 +368,61 @@ fn nextui_muos_paths_and_budget() -> Result<()> {
 }
 
 #[test]
+fn export_romm_library() -> Result<()> {
+    let (t, lib, src) = setup();
+    let col = collection(&lib, src, "romm")?;
+    let nas = t.path().join("nas");
+    let rep = collection::export(&lib, &col, &nas, &force(), &Silent)?;
+    // RomM's platform folders, under roms/.
+    assert!(nas.join("roms/gb/Tetris (World) (Rev 1).gb").exists());
+    assert!(nas
+        .join("roms/genesis/Sonic The Hedgehog (USA, Europe).bin")
+        .exists());
+    // One folder per multi-disc game, discs and playlist inside.
+    let ff7 = nas.join("roms/psx/Final Fantasy VII (USA)");
+    assert!(ff7.join("Final Fantasy VII (USA) (Disc 2).bin").exists());
+    let m3u = fs::read_to_string(ff7.join("Final Fantasy VII (USA).m3u"))?;
+    assert_eq!(
+        m3u.lines().collect::<Vec<_>>(),
+        [
+            "Final Fantasy VII (USA) (Disc 1).cue",
+            "Final Fantasy VII (USA) (Disc 2).cue"
+        ]
+    );
+    assert!(!nas.join("roms/psx/.Final Fantasy VII (USA)").exists());
+    // RomM fetches its own artwork and keeps no gamelist.xml.
+    assert_eq!(rep.art, 0);
+    assert!(!nas.join("roms/gb/images").exists());
+    assert!(!nas.join("roms/gb/gamelist.xml").exists());
+    assert!(rep
+        .bios
+        .missing_required
+        .iter()
+        .any(|m| m.starts_with("Sony PlayStation")));
+    Ok(())
+}
+
+#[test]
+fn romm_single_disc_games_get_a_folder() -> Result<()> {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = Library::create(&tmp.path().join("library")).unwrap();
+    let src = tmp.path().join("dl");
+    cue_set(
+        &src,
+        "Crash Bandicoot (USA).cue",
+        "Crash Bandicoot (USA).bin",
+        &psx_bin("crash"),
+    );
+    let col = collection(&lib, src, "romm")?;
+    let nas = tmp.path().join("nas");
+    collection::export(&lib, &col, &nas, &force(), &Silent)?;
+    let dir = nas.join("roms/psx/Crash Bandicoot (USA)");
+    assert!(dir.join("Crash Bandicoot (USA).cue").exists());
+    assert!(dir.join("Crash Bandicoot (USA).bin").exists());
+    Ok(())
+}
+
+#[test]
 fn bios_import_check_install() {
     let tmp = tempfile::tempdir().unwrap();
     // We can't ship real BIOS data, so check the name-only entry (neogeo.zip)
@@ -413,6 +468,10 @@ fn bios_import_check_install() {
             .bios_dir(systems::get("psx").unwrap()),
         "Bios/PS"
     );
+    let romm = profiles::get("romm").unwrap();
+    let nas = tmp.path().join("nas");
+    bios::install(&lib_bios, &nas, romm, &["arcade".into()], false);
+    assert!(nas.join("bios/fbneo/neogeo.zip").exists());
 }
 
 #[test]

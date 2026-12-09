@@ -82,6 +82,9 @@ Tell Tabularium which handheld a card is for and it handles the fiddly bits:
   systems need.
 * **Quick updates.** Copying again only sends what changed, and clearing
   out old games never touches your saves.
+* **Or a server.** Pick *RomM* as the firmware and a "card" becomes a
+  ready-made [RomM](https://github.com/rommapp/romm) library on your NAS,
+  with RomM's folder names and one folder per multi-disc game.
 
 ![Setting up an SD card](docs/screenshots/sd-card.png)
 

@@ -150,8 +150,20 @@ impl RomApp {
                     self.cards.touch(now);
                 }
                 if self.cards.tab == CardTab::Copy {
+                    let to_card = self
+                        .cards
+                        .current
+                        .as_ref()
+                        .is_none_or(|c| c.profile().is_card());
                     card(ui, |ui| {
-                        section(ui, "Copy to the SD card");
+                        section(
+                            ui,
+                            if to_card {
+                                "Copy to the SD card"
+                            } else {
+                                "Copy to the RomM library"
+                            },
+                        );
                         self.card_copy(ui, &root);
                     });
                     ui.add_space(8.0);
@@ -358,7 +370,7 @@ impl RomApp {
                 });
             });
         }
-        if show(CardTab::Device) {
+        if show(CardTab::Device) && col.profile().is_card() {
             group(ui, |ui| {
                 card(ui, |ui| {
                     section(ui, "Card size");
@@ -597,33 +609,50 @@ impl RomApp {
         let mut changed = false;
         group(ui, |ui| {
             card(ui, |ui| {
-                section(ui, "Artwork and extras");
-                ui.horizontal(|ui| {
-                    ui.label("Image to show:");
-                    let current = col.art_kind.clone().unwrap_or_else(|| "boxart".into());
-                    let combo = egui::ComboBox::from_id_salt("art-kind")
-                        .selected_text(art_kind_label(&current))
-                        .show_ui(ui, |ui| {
-                            for k in ART_KINDS {
-                                if ui
-                                    .selectable_label(current == *k, art_kind_label(k))
-                                    .clicked()
-                                {
-                                    col.art_kind = Some(k.to_string());
-                                    changed = true;
+                let profile = profiles::get(&col.profile).unwrap_or(&profiles::PROFILES[0]);
+                section(
+                    ui,
+                    if profile.art {
+                        "Artwork and extras"
+                    } else {
+                        "Extras"
+                    },
+                );
+                if profile.art {
+                    ui.horizontal(|ui| {
+                        ui.label("Image to show:");
+                        let current = col.art_kind.clone().unwrap_or_else(|| "boxart".into());
+                        let combo = egui::ComboBox::from_id_salt("art-kind")
+                            .selected_text(art_kind_label(&current))
+                            .show_ui(ui, |ui| {
+                                for k in ART_KINDS {
+                                    if ui
+                                        .selectable_label(current == *k, art_kind_label(k))
+                                        .clicked()
+                                    {
+                                        col.art_kind = Some(k.to_string());
+                                        changed = true;
+                                    }
                                 }
-                            }
-                        });
-                    crate::widgets::name_for_screen_readers(&combo.response, "Image to show");
-                });
+                            });
+                        crate::widgets::name_for_screen_readers(&combo.response, "Image to show");
+                    });
+                }
                 changed |= ui
                     .checkbox(
                         &mut col.multidisc_m3u,
-                        "Combine multi-disc games into one entry (.m3u)",
+                        if profile.folder_per_game() {
+                            "Add an .m3u playlist to multi-disc games"
+                        } else {
+                            "Combine multi-disc games into one entry (.m3u)"
+                        },
                     )
                     .changed();
-                let profile = profiles::get(&col.profile).unwrap_or(&profiles::PROFILES[0]);
-                egui::CollapsingHeader::new("Folder names on the card").show(ui, |ui| {
+                egui::CollapsingHeader::new(if profile.is_card() {
+                    "Folder names on the card"
+                } else {
+                    "Folder names"
+                }).show(ui, |ui| {
                     ui.label(RichText::new(
                         "Firmware updates sometimes rename folders. Type a name to override the default.",
                     ).weak());
@@ -841,7 +870,13 @@ impl RomApp {
             .dest
             .as_ref()
             .map(|d| d.display().to_string())
-            .unwrap_or_else(|| "No card chosen".into());
+            .unwrap_or_else(|| {
+                if profile.is_card() {
+                    "No card chosen".into()
+                } else {
+                    "No library folder chosen".into()
+                }
+            });
         ui.add(egui::Label::new(RichText::new(&dest_text).weak()).truncate())
             .on_hover_text(&dest_text);
         let start = self
@@ -853,27 +888,35 @@ impl RomApp {
             ui,
             "card-dest",
             start.as_deref(),
-            "SD card (its top folder)",
+            if profile.is_card() {
+                "SD card (its top folder)"
+            } else {
+                "RomM library folder (holds roms/ and bios/)"
+            },
             "Use",
         ) {
             self.settings.last_card_folder = Some(p.clone());
             self.cards.dest = Some(p);
         }
         let o = &mut self.cards.export_opts;
-        ui.checkbox(&mut o.art, "Copy artwork");
+        if profile.art {
+            ui.checkbox(&mut o.art, "Copy artwork");
+        }
         ui.checkbox(&mut o.bios, "Copy BIOS files these systems need");
         ui.checkbox(&mut o.sync, "Remove games I've taken out of this card since last time")
             .on_hover_text("Only removes files this app put on the card. Your saves and other files are never touched.");
-        ui.checkbox(&mut o.read_history, "Read play history from the card first")
-            .on_hover_text("Marks games you've played on the handheld as played in the library (EmulationStation-based firmware and Onion OS).");
-        if ui
-            .add_enabled(
-                self.cards.dest.is_some() && !self.busy(),
-                egui::Button::new("Read play history now"),
-            )
-            .clicked()
-        {
-            self.start_read_history(ui.ctx(), root);
+        if profile.is_card() {
+            ui.checkbox(&mut o.read_history, "Read play history from the card first")
+                .on_hover_text("Marks games you've played on the handheld as played in the library (EmulationStation-based firmware and Onion OS).");
+            if ui
+                .add_enabled(
+                    self.cards.dest.is_some() && !self.busy(),
+                    egui::Button::new("Read play history now"),
+                )
+                .clicked()
+            {
+                self.start_read_history(ui.ctx(), root);
+            }
         }
         ui.horizontal(|ui| {
             let can = self.cards.dest.is_some() && !self.busy() && self.cards.error.is_none();
@@ -887,7 +930,14 @@ impl RomApp {
             if ui
                 .add_enabled(
                     can,
-                    egui::Button::new(RichText::new("Copy to card").strong()),
+                    egui::Button::new(
+                        RichText::new(if profile.is_card() {
+                            "Copy to card"
+                        } else {
+                            "Copy"
+                        })
+                        .strong(),
+                    ),
                 )
                 .clicked()
             {

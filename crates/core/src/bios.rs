@@ -841,7 +841,7 @@ pub fn check(
             .or_insert_with(|| index_folder(&base));
         let mut files = vec![];
         for bf in req.files {
-            let expected = base.join(bf.name);
+            let expected = base.join(layout.map_or(bf.name, |p| p.bios_file(bf.name)));
             let (state, found) = if expected.is_file() {
                 if bf.md5.is_empty() {
                     (FileState::Ok, Some(expected))
@@ -991,7 +991,7 @@ pub fn install(
         let dest_dir = card.join(profile.bios_dir(sys));
         for fs_ in &rs.files {
             if let (FileState::Ok, Some(found)) = (&fs_.state, &fs_.found) {
-                let target = dest_dir.join(fs_.file.name);
+                let target = dest_dir.join(profile.bios_file(fs_.file.name));
                 let same = fs::metadata(&target).ok().map(|m| m.len())
                     == fs::metadata(found).ok().map(|m| m.len());
                 if !same {
