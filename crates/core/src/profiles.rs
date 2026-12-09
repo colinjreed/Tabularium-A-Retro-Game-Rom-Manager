@@ -15,40 +15,48 @@ pub struct Profile {
     pub gamelist: bool,
     /// Resize art to this width.
     pub art_width: Option<u32>,
+    /// Copy artwork (servers like RomM fetch their own).
+    pub art: bool,
     pub notes: &'static str,
 }
 
 pub static PROFILES: &[Profile] = &[
     Profile {
         id: "onion", label: "Onion OS", devices: "Miyoo Mini / Mini+ / Mini Flip",
-        roms_root: "Roms", gamelist: false, art_width: Some(250),
+        roms_root: "Roms", gamelist: false, art_width: Some(250), art: true,
         notes: "Refresh ROM lists from the GameSwitcher menu after copying.",
     },
     Profile {
         id: "muos", label: "muOS", devices: "Anbernic RG35XX / RG40XX / RG CubeXX, TrimUI",
-        roms_root: "ROMS", gamelist: false, art_width: None,
+        roms_root: "ROMS", gamelist: false, art_width: None, art: true,
         notes: "Assign cores to new folders in muOS if they aren't detected automatically.",
     },
     Profile {
         id: "emulationstation", label: "EmulationStation (ArkOS, ROCKNIX, AmberELEC)",
         devices: "Anbernic RG353, R36S, Powkiddy, Odroid Go", roms_root: "roms", gamelist: true,
-        art_width: None,
+        art_width: None, art: true,
         notes: "Two-card devices keep ROMs on the second card: copy the roms folder there.",
     },
     Profile {
         id: "batocera", label: "Knulli / Batocera", devices: "Knulli on Anbernic RG35XX family, Batocera",
-        roms_root: "roms", gamelist: true, art_width: None,
+        roms_root: "roms", gamelist: true, art_width: None, art: true,
         notes: "Uses Batocera folder names (megadrive, lynx, wswan, mame…).",
     },
     Profile {
         id: "nextui", label: "NextUI / MinUI", devices: "TrimUI Brick / Smart Pro, Miyoo (MinUI)",
-        roms_root: "Roms", gamelist: false, art_width: Some(300),
+        roms_root: "Roms", gamelist: false, art_width: Some(300), art: true,
         notes: "Folders are named 'Console (TAG)'. Plain MinUI ignores the .media artwork.",
     },
     Profile {
         id: "esde", label: "ES-DE (Android / Linux)", devices: "Retroid Pocket, AYN Odin, Ayaneo, Steam Deck",
-        roms_root: "ROMs", gamelist: false, art_width: None,
+        roms_root: "ROMs", gamelist: false, art_width: None, art: true,
         notes: "Point ES-DE's ROM directory at ROMs/ and its media directory at ES-DE/downloaded_media.",
+    },
+    Profile {
+        id: "romm", label: "RomM (server library)", devices: "RomM on a NAS or home server",
+        roms_root: "roms", gamelist: false, art_width: None, art: false,
+        notes: "Point RomM's library at this folder (the one holding roms/ and bios/), then scan. \
+                RomM fetches its own artwork.",
     },
 ];
 
@@ -64,6 +72,155 @@ pub fn join(parts: &[&str]) -> String {
         .cloned()
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// RomM's platform folder name for a system, from the Supported Platforms
+/// list in RomM's docs (aliases resolved to the canonical slug, so RomM
+/// matches the folder on its first try).
+pub fn romm_slug(s: &System) -> &'static str {
+    match s.id {
+        "nes" => "nes",
+        "fds" => "fds",
+        "snes" => "snes",
+        "gb" => "gb",
+        "gbc" => "gbc",
+        "gba" => "gba",
+        "n64" => "n64",
+        "nds" => "nds",
+        "virtualboy" => "virtualboy",
+        "pokemini" => "pokemon-mini",
+        "genesis" => "genesis",
+        "sega32x" => "sega32",
+        "mastersystem" => "sms",
+        "gamegear" => "gamegear",
+        "sg1000" => "sg1000",
+        "segacd" => "segacd",
+        "saturn" => "saturn",
+        "dreamcast" => "dc",
+        "psx" => "psx",
+        "psp" => "psp",
+        "pcengine" => "tg16",
+        "pcenginecd" => "turbografx-cd",
+        "atari2600" => "atari2600",
+        "atari7800" => "atari7800",
+        "atarilynx" => "lynx",
+        "ngp" => "neo-geo-pocket",
+        "ngpc" => "neo-geo-pocket-color",
+        "wonderswan" => "wonderswan",
+        "wonderswancolor" => "wonderswan-color",
+        "colecovision" => "colecovision",
+        "msx" => "msx",
+        "vectrex" => "vectrex",
+        "pico8" => "pico",
+        "ps2" => "ps2",
+        "gamecube" => "ngc",
+        "n3ds" => "3ds",
+        "xbox" => "xbox",
+        "dos" => "dos",
+        "scummvm" => "scummvm",
+        "arcade" => "fbneo",
+        "mame" => "mame",
+        "cps1" | "cps2" | "cps3" => "arcade",
+        "3do" => "3do",
+        "adam" => "colecoadam",
+        "amiga" => "amiga",
+        "amigacd32" => "amiga-cd32",
+        "amstradcpc" => "acpc",
+        "apple2" => "appleii",
+        "apple2gs" => "apple-iigs",
+        "arcadia" => "arcadia-2001",
+        "archimedes" => "acorn-archimedes",
+        "arduboy" => "arduboy",
+        "astrocde" => "astrocade",
+        "atari5200" => "atari5200",
+        "atari800" => "atari800",
+        "atarijaguar" => "jaguar",
+        "atarijaguarcd" => "atari-jaguar-cd",
+        "atarist" => "atari-st",
+        "atomiswave" => "atomiswave",
+        "bbcmicro" => "bbcmicro",
+        "c64" => "c64",
+        "cdimono1" => "philips-cd-i",
+        "cdtv" => "commodore-cdtv",
+        "channelf" => "fairchild-channel-f",
+        "coco" => "trs-80-color-computer",
+        "crvision" => "creativision",
+        "doom" => "doom",
+        "dragon32" => "dragon-32-slash-64",
+        "easyrpg" => "rpg-maker",
+        "electron" => "acorn-electron",
+        "flash" => "browser",
+        "fm7" => "fm-7",
+        "fmtowns" => "fm-towns",
+        "fpinball" | "vpinball" => "pinball",
+        "gamate" => "gamate",
+        "gameandwatch" => "g-and-w",
+        "gamecom" => "game-dot-com",
+        "gmaster" => "hartung",
+        "gx4000" => "amstrad-gx4000",
+        "intellivision" => "intellivision",
+        "j2me" => "j2me",
+        "laserdisc" => "daphne",
+        "macintosh" => "mac",
+        "megaduck" => "mega-duck-slash-cougar-boy",
+        "model2" => "model2",
+        "model3" => "model3",
+        "moto" => "thomson-mo5",
+        "msx2" => "msx2",
+        "msxturbor" => "msx-turbo",
+        "mugen" => "mugen",
+        "multivision" => "multivision",
+        "n64dd" => "64dd",
+        "naomi" => "naomi",
+        "naomi2" => "naomi2",
+        "neogeo" => "neogeoaes",
+        "neogeocd" => "neo-geo-cd",
+        "ngage" => "ngage",
+        "odyssey2" | "videopac" => "odyssey-2",
+        "openbor" => "openbor",
+        "oric" => "oric",
+        "palm" => "palm-os",
+        "pc88" => "pc-8800-series",
+        "pc98" => "pc-9800-series",
+        "pcfx" => "pc-fx",
+        "plus4" => "c-plus-4",
+        "ps3" => "ps3",
+        "psvita" => "psvita",
+        "pv1000" => "casio-pv-1000",
+        "samcoupe" => "sam-coupe",
+        "satellaview" => "satellaview",
+        "scv" => "epoch-super-cassette-vision",
+        "spectravideo" => "spectravideo",
+        "stv" => "stv",
+        "sufami" => "sufami-turbo",
+        "supergrafx" => "supergrafx",
+        "supervision" => "supervision",
+        "supracan" => "super-acan",
+        "switch" => "switch",
+        "symbian" => "symbian",
+        "ti99" => "ti-99",
+        "tic80" => "tic-80",
+        "triforce" => "triforce",
+        "trs80" => "trs-80",
+        "uzebox" => "uzebox",
+        "vic20" => "vic-20",
+        "vsmile" => "vsmile",
+        "wasm4" => "wasm-4",
+        "wii" => "wii",
+        "wiiu" => "wiiu",
+        "windows3x" => "win3x",
+        "windows9x" => "win9x",
+        "x1" => "x1",
+        "x68000" => "sharp-x68000",
+        "xbox360" => "xbox360",
+        "zmachine" => "z-machine",
+        "zx81" => "zx81",
+        "zxnext" => "zx-spectrum-next",
+        "zxspectrum" => "zxs",
+        // Not in RomM's list (ChaiLove, LowRes NX, Lutro, MESS, Quake, Solarus,
+        // Vircon32): keep the usual name; RomM adds it as a custom platform.
+        _ => s.es,
+    }
 }
 
 fn parent(p: &str) -> &str {
@@ -84,6 +241,7 @@ impl Profile {
             "batocera" => s.batocera,
             "onion" => s.onion,
             "nextui" => s.nextui,
+            "romm" => romm_slug(s),
             _ => s.es,
         }
         .to_string()
@@ -142,8 +300,31 @@ impl Profile {
             "esde" => "RetroArch/system".into(),
             "muos" => "MUOS/bios".into(),
             "onion" => "BIOS".into(),
+            "romm" => join(&["bios", romm_slug(s)]),
             _ => "bios".into(),
         }
+    }
+
+    /// Where a BIOS file named as RetroArch's system folder has it
+    /// ("dc/dc_boot.bin") goes inside `bios_dir`. RomM only reads the
+    /// top of each platform's folder, so it gets the bare file name.
+    pub fn bios_file<'a>(&self, name: &'a str) -> &'a str {
+        match self.id {
+            "romm" => name.rsplit('/').next().unwrap_or(name),
+            _ => name,
+        }
+    }
+
+    /// Whether every game, not just multi-disc ones, gets a folder of its own
+    /// when it is more than one file (a .cue and its .bin tracks). RomM
+    /// would count each loose file in a platform folder as a game.
+    pub fn folder_per_game(&self) -> bool {
+        self.id == "romm"
+    }
+
+    /// Whether this is a FAT/exFAT SD card rather than a server's disk.
+    pub fn is_card(&self) -> bool {
+        self.id != "romm"
     }
 }
 
@@ -263,4 +444,33 @@ pub fn gamelist_play_info(path: &Path) -> Vec<(String, u32, Option<String>)> {
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::systems;
+
+    fn slug(id: &str) -> &'static str {
+        romm_slug(systems::get(id).unwrap())
+    }
+
+    #[test]
+    fn romm_folders_use_romms_slugs() {
+        assert_eq!(slug("psx"), "psx");
+        assert_eq!(slug("genesis"), "genesis");
+        assert_eq!(slug("mastersystem"), "sms");
+        assert_eq!(slug("gamecube"), "ngc");
+        assert_eq!(slug("cps2"), "arcade");
+        assert_eq!(slug("atari800"), "atari800");
+        // Not in RomM's list: the usual folder, which RomM makes a custom platform.
+        assert_eq!(slug("quake"), "quake");
+        let romm = get("romm").unwrap();
+        assert_eq!(romm.bios_dir(systems::get("psx").unwrap()), "bios/psx");
+        assert_eq!(romm.bios_file("dc/dc_boot.bin"), "dc_boot.bin");
+        assert_eq!(
+            get("esde").unwrap().bios_file("dc/dc_boot.bin"),
+            "dc/dc_boot.bin"
+        );
+    }
 }

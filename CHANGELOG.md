@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.1
+
+### Added
+- **RomM as a destination.** Pick "RomM (server library)" as the firmware
+  for a card, choose your RomM library folder (the one holding `roms/` and
+  `bios/`), and Copy builds it the way RomM expects:
+  - each system in RomM's own folder name (`psx`, `genesis`, `sms`,
+    `ngc`…), so RomM recognises it on the first scan;
+  - multi-disc games in one folder per game with an `.m3u` playlist, and
+    `.cue`/`.bin` games in a folder of their own, so RomM sees one game,
+    not one per file;
+  - BIOS files in `bios/<system>/`;
+  - no artwork or game lists, since RomM fetches its own.
+
+### Behind the scenes
+- Updated the checksum, file-locking and CRC libraries and the GitHub
+  build actions (via Dependabot).
+
 ## 0.3.0
 
 ### Changed
