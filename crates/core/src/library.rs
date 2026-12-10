@@ -604,6 +604,17 @@ impl Library {
         )? as u64)
     }
 
+    /// Ids of the ROMs whose art of this kind is a stand-in (a flyer, title
+    /// screen or screenshot used because no box art was found). Their source
+    /// is recorded as e.g. "screenscraper (flyer)".
+    pub fn roms_with_stand_in(&self, kind: &str) -> Result<std::collections::HashSet<i64>> {
+        let mut st = self.db.prepare(
+            "SELECT rom_id FROM media WHERE kind = ?1 AND path IS NOT NULL AND source LIKE '%(%)'",
+        )?;
+        let rows = st.query_map([kind], |r| r.get::<_, i64>(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Ids of active ROMs that have art of this kind.
     pub fn roms_with_media(&self, kind: &str) -> Result<std::collections::HashSet<i64>> {
         let mut st = self

@@ -16,6 +16,8 @@ pub struct ArtworkPage {
     pub kinds: Vec<String>,
     /// No cover anywhere: use a flyer, title screen or screenshot instead.
     pub stand_ins: bool,
+    /// Look again for real box art for games using a stand-in.
+    pub retry_stand_ins: bool,
     pub result: Option<ScrapeReport>,
     /// Tidy up's "Box art by system" panel is open.
     pub show_coverage: bool,
@@ -47,6 +49,7 @@ impl Default for ArtworkPage {
             screenscraper_first: true,
             kinds: vec!["boxart".into()],
             stand_ins: true,
+            retry_stand_ins: false,
             result: None,
             show_coverage: false,
             coverage: None,
@@ -131,6 +134,15 @@ impl RomApp {
                      nobody has scanned one. ScreenScraper often has a flyer or screenshot \
                      for them, and it comes with the same lookup, so it costs no extra quota.",
                 );
+                ui.checkbox(
+                    &mut self.artwork.retry_stand_ins,
+                    "Next download: look again for real box art for games using a stand-in",
+                )
+                .on_hover_text(
+                    "Box art databases grow, so a cover may exist now. A real cover replaces \
+                     the stand-in; if there still isn't one, the stand-in stays. Uses one \
+                     ScreenScraper lookup per stand-in game.",
+                );
             });
         });
     }
@@ -171,6 +183,12 @@ impl RomApp {
                     "{} game(s) with no box art anywhere got a flyer, title screen or \
                      screenshot instead",
                     r.stand_ins
+                ));
+            }
+            if r.upgraded > 0 || r.still_stand_ins > 0 {
+                ui.label(format!(
+                    "Looked again: {} stand-in(s) replaced by real box art, {} still without one",
+                    r.upgraded, r.still_stand_ins
                 ));
             }
             if r.genres > 0 {
@@ -336,6 +354,7 @@ impl RomApp {
             screenscraper_first: self.artwork.screenscraper_first,
             kinds: self.artwork.kinds.clone(),
             stand_ins: self.artwork.stand_ins,
+            retry_stand_ins: self.artwork.retry_stand_ins,
             creds: self.settings.screenscraper.clone(),
             cutoff: self.settings.match_cutoff,
         }
@@ -347,6 +366,8 @@ impl RomApp {
             return;
         };
         let job = self.art_job();
+        // A one-off: the next run looks again, later ones don't.
+        self.artwork.retry_stand_ins = false;
         self.artwork.result = None;
         self.job = Some(Job::spawn(
             "Downloading artwork",
@@ -370,6 +391,7 @@ pub(crate) struct ArtJob {
     screenscraper_first: bool,
     pub kinds: Vec<String>,
     stand_ins: bool,
+    retry_stand_ins: bool,
     creds: tabularium_core::scrapers::screenscraper::Credentials,
     cutoff: f64,
 }
@@ -412,8 +434,11 @@ pub(crate) fn run_art(
         &mut scrapers,
         &job.kinds,
         &[],
-        false,
-        job.stand_ins,
+        &tabularium_core::scrape::ScrapeOptions {
+            refresh: false,
+            stand_ins: job.stand_ins,
+            retry_stand_ins: job.retry_stand_ins,
+        },
         rep,
     )
     .map_err(|e| e.to_string())
