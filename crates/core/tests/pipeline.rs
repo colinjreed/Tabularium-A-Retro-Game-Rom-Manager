@@ -243,10 +243,61 @@ impl Scraper for FakeScraper {
     }
 }
 
+/// A source with no box covers at all, only flyers.
+struct FlyersOnly;
+
+impl Scraper for FlyersOnly {
+    fn name(&self) -> &'static str {
+        "flyers"
+    }
+    fn kinds(&self) -> &'static [&'static str] {
+        &["boxart"]
+    }
+    fn fetch(
+        &mut self,
+        _: &tabularium_core::library::Rom,
+        _: &systems::System,
+        _: &str,
+    ) -> std::result::Result<Option<Vec<u8>>, ScrapeError> {
+        Ok(None)
+    }
+    fn stand_in_cover(
+        &mut self,
+        _: &tabularium_core::library::Rom,
+        _: &systems::System,
+    ) -> std::result::Result<Option<(Vec<u8>, &'static str)>, ScrapeError> {
+        Ok(Some((png(300, 400), "flyer")))
+    }
+}
+
+#[test]
+fn games_without_a_cover_get_a_stand_in_when_asked() -> Result<()> {
+    let (_t, lib, src) = setup();
+    import(&lib, &[src], &ImportOptions::default(), &Silent)?;
+    let mut scrapers: Vec<Box<dyn Scraper>> = vec![Box::new(FlyersOnly)];
+    let kinds = ["boxart".to_string()];
+    let off = scrape_library(&lib, &mut scrapers, &kinds, &[], false, false, &Silent)?;
+    assert_eq!((off.found, off.stand_ins), (0, 0));
+    assert!(lib.roms_with_media("boxart")?.is_empty());
+    let on = scrape_library(&lib, &mut scrapers, &kinds, &[], false, true, &Silent)?;
+    assert!(on.stand_ins > 0);
+    assert_eq!(on.found, on.stand_ins);
+    assert_eq!(lib.roms_with_media("boxart")?.len(), on.stand_ins);
+    Ok(())
+}
+
 fn collection(lib: &Library, src: PathBuf, profile: &str) -> Result<Collection> {
     import(lib, &[src], &ImportOptions::default(), &Silent)?;
     let mut scrapers: Vec<Box<dyn Scraper>> = vec![Box::new(FakeScraper)];
-    scrape_library(lib, &mut scrapers, &["boxart".into()], &[], false, &Silent)?;
+    scrape_library(
+        lib,
+        &mut scrapers,
+        &["boxart".into()],
+        &[],
+        false,
+        false,
+        &Silent,
+    )?;
     let col = Collection {
         name: "test".into(),
         profile: profile.into(),

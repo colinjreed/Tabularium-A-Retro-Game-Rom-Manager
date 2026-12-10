@@ -13,6 +13,9 @@ pub struct ScrapeReport {
     pub missing: usize,
     pub skipped: usize,
     pub missing_list: Vec<String>,
+    /// Games with no box cover anywhere that got a flyer, title screen or
+    /// screenshot in its place.
+    pub stand_ins: usize,
     pub stopped: Option<String>,
     /// Sources that stopped partway (e.g. quota used up) while the others
     /// carried on: (source, why).
@@ -30,12 +33,21 @@ fn ext_for(data: &[u8]) -> &'static str {
     }
 }
 
+/// BIOS files aren't games and have no artwork.
+pub fn is_bios(rom: &crate::library::Rom) -> bool {
+    rom.flags.contains("bios")
+        || crate::naming::parse(rom.display_name())
+            .flags
+            .contains("bios")
+}
+
 pub fn scrape_library(
     lib: &Library,
     scrapers: &mut [Box<dyn Scraper>],
     kinds: &[String],
     systems_filter: &[String],
     refresh: bool,
+    stand_ins: bool,
     rep: &dyn Reporter,
 ) -> Result<ScrapeReport> {
     let mut out = ScrapeReport::default();
@@ -58,12 +70,7 @@ pub fn scrape_library(
         let Some(system) = systems::get(&rom.system) else {
             continue;
         };
-        // BIOS files aren't games and have no artwork.
-        if rom.flags.contains("bios")
-            || crate::naming::parse(rom.display_name())
-                .flags
-                .contains("bios")
-        {
+        if is_bios(rom) {
             continue;
         }
         for kind in kinds {
@@ -102,6 +109,29 @@ pub fn scrape_library(
                     }
                 }
             }
+            // No cover anywhere: settle for the next best picture.
+            let mut source_label = None;
+            if got.is_none() && stand_ins && kind == "boxart" {
+                for (n, sc) in scrapers.iter_mut().enumerate() {
+                    if dropped[n] {
+                        continue;
+                    }
+                    match sc.stand_in_cover(rom, system) {
+                        Ok(Some((d, what))) => {
+                            source_label = Some(format!("{} ({what})", sc.name()));
+                            got = Some((d, sc.name()));
+                            out.stand_ins += 1;
+                            break;
+                        }
+                        Ok(None) => {}
+                        Err(ScrapeError::Fatal(_)) => dropped[n] = true,
+                        Err(ScrapeError::Skip(msg)) => {
+                            transient = true;
+                            rep.log(format!("{} error on {}: {msg}", sc.name(), rom.stem));
+                        }
+                    }
+                }
+            }
             match got {
                 Some((data, source)) => {
                     let dest = lib.media_dir(&rom.system, kind).join(format!(
@@ -111,6 +141,7 @@ pub fn scrape_library(
                     ));
                     std::fs::create_dir_all(dest.parent().unwrap())?;
                     std::fs::write(&dest, &data)?;
+                    let source = source_label.as_deref().unwrap_or(source);
                     lib.set_media(rom.id, kind, Some(&dest), Some(source))?;
                     out.found += 1;
                 }

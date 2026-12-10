@@ -62,6 +62,7 @@ enum Act {
     FindIds,
     Art,
     ArtSettings,
+    ArtCoverage,
     Genres,
     OpenBios,
     Ratings,
@@ -81,6 +82,7 @@ impl RomApp {
             || c.rename.as_ref().is_some_and(|r| !r.changes.is_empty())
             || c.results.as_ref().is_some_and(|r| !r.is_empty())
             || self.artwork.result.is_some()
+            || self.artwork.show_coverage
             || c.lost.as_ref().is_some_and(|l| !l.missing.is_empty());
         if has_review {
             egui::Panel::right("clean-results")
@@ -226,7 +228,11 @@ impl RomApp {
             if art >= total {
                 vec![("Sources…", Act::ArtSettings)]
             } else {
-                vec![("Download", Act::Art), ("Sources…", Act::ArtSettings)]
+                vec![
+                    ("Download", Act::Art),
+                    ("By system", Act::ArtCoverage),
+                    ("Sources…", Act::ArtSettings),
+                ]
             },
         ));
         // Genres.
@@ -399,6 +405,7 @@ impl RomApp {
             Some(Act::CheckNames) => self.start_check(&ctx),
             Some(Act::FindIds) => self.start_scummvm_ids(&ctx),
             Some(Act::Art) => self.start_scrape(&ctx),
+            Some(Act::ArtCoverage) => self.artwork.show_coverage = !self.artwork.show_coverage,
             Some(Act::ArtSettings) => {
                 self.page = crate::app::Page::Settings;
                 ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("settings-tab"), 2u8));
@@ -569,6 +576,7 @@ impl RomApp {
         }
         self.fix_summary(ui);
         self.art_result(ui);
+        self.art_coverage(ui);
         if !self.clean.conflicts.is_empty() {
             self.taken_names(ui);
             return;
