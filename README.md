@@ -191,6 +191,13 @@ Use both and each fills the other's gaps. Your ScreenScraper login goes in
 Settings and is forgotten when you quit, unless you ask Tabularium to
 remember it.
 
+Some games were never sold in a box, or nobody has scanned one. When no box
+art exists anywhere, Tabularium uses the next best thing: an arcade flyer,
+a title screen or a screenshot. Box art databases keep growing, so you can
+ask it to look again for real covers later. Tidy up's **By system** shows how much art
+each system has and lists the games still without, so you can see where the
+gaps are.
+
 ## Your library folder
 
 It's all plain files, so nothing is locked away:

@@ -42,4 +42,14 @@ pub trait Scraper: Send {
     fn genre(&self, _rom: &Rom) -> Option<String> {
         None
     }
+
+    /// A stand-in for a missing box cover (a flyer, title screen or
+    /// screenshot), with what it is. Asked only after no source had a cover.
+    fn stand_in_cover(
+        &mut self,
+        _rom: &Rom,
+        _system: &System,
+    ) -> Result<Option<(Vec<u8>, &'static str)>, ScrapeError> {
+        Ok(None)
+    }
 }

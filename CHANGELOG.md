@@ -2,6 +2,18 @@
 
 ## 0.3.2
 
+### Added
+- **Stand-in art.** When no box art exists anywhere, Tabularium uses an
+  arcade flyer, title screen or screenshot instead (ScreenScraper first,
+  then libretro). It comes with the same ScreenScraper lookup, so it costs
+  no extra quota. Turn it off in Settings > Artwork.
+- **Look again for real box art.** A tick box in Settings > Artwork makes
+  the next download check games using a stand-in for a real cover. One
+  found replaces the stand-in; otherwise the stand-in stays.
+- **Box art by system** in Tidy up: how many games each system has with
+  box art, most missing first, with the games still without listed under
+  each system. BIOS files are left out of the count.
+
 ### Behind the scenes
 - Claude Code sessions on this repository can read and update the
   project's Notion page without asking each time.

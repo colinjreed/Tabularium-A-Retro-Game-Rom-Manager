@@ -12,7 +12,7 @@ use tabularium_core::import::{import, ImportOptions};
 use tabularium_core::library::Library;
 use tabularium_core::naming::DEFAULT_JUNK;
 use tabularium_core::progress::Silent;
-use tabularium_core::scrape::scrape_library;
+use tabularium_core::scrape::{scrape_library, ScrapeOptions};
 use tabularium_core::scrapers::screenscraper::{pick_media, Credentials, ScreenScraper};
 use tabularium_core::scrapers::{ScrapeError, Scraper};
 use tabularium_core::{bios, profiles, systems, Result};
@@ -243,10 +243,92 @@ impl Scraper for FakeScraper {
     }
 }
 
+/// A source with no box covers at all, only flyers.
+struct FlyersOnly;
+
+impl Scraper for FlyersOnly {
+    fn name(&self) -> &'static str {
+        "flyers"
+    }
+    fn kinds(&self) -> &'static [&'static str] {
+        &["boxart"]
+    }
+    fn fetch(
+        &mut self,
+        _: &tabularium_core::library::Rom,
+        _: &systems::System,
+        _: &str,
+    ) -> std::result::Result<Option<Vec<u8>>, ScrapeError> {
+        Ok(None)
+    }
+    fn stand_in_cover(
+        &mut self,
+        _: &tabularium_core::library::Rom,
+        _: &systems::System,
+    ) -> std::result::Result<Option<(Vec<u8>, &'static str)>, ScrapeError> {
+        Ok(Some((png(300, 400), "flyer")))
+    }
+}
+
+#[test]
+fn games_without_a_cover_get_a_stand_in_when_asked() -> Result<()> {
+    let (_t, lib, src) = setup();
+    import(&lib, &[src], &ImportOptions::default(), &Silent)?;
+    let mut scrapers: Vec<Box<dyn Scraper>> = vec![Box::new(FlyersOnly)];
+    let kinds = ["boxart".to_string()];
+    let off = scrape_library(
+        &lib,
+        &mut scrapers,
+        &kinds,
+        &[],
+        &ScrapeOptions::default(),
+        &Silent,
+    )?;
+    assert_eq!((off.found, off.stand_ins), (0, 0));
+    assert!(lib.roms_with_media("boxart")?.is_empty());
+    let with_stand_ins = ScrapeOptions {
+        stand_ins: true,
+        ..Default::default()
+    };
+    let on = scrape_library(&lib, &mut scrapers, &kinds, &[], &with_stand_ins, &Silent)?;
+    assert!(on.stand_ins > 0);
+    assert_eq!(on.found, on.stand_ins);
+    assert_eq!(lib.roms_with_media("boxart")?.len(), on.stand_ins);
+    assert_eq!(lib.roms_with_stand_in("boxart")?.len(), on.stand_ins);
+
+    // Looking again: still no covers, so the stand-ins stay put.
+    let retry = ScrapeOptions {
+        stand_ins: true,
+        retry_stand_ins: true,
+        ..Default::default()
+    };
+    let again = scrape_library(&lib, &mut scrapers, &kinds, &[], &retry, &Silent)?;
+    assert_eq!((again.upgraded, again.still_stand_ins), (0, on.stand_ins));
+    assert_eq!(lib.roms_with_stand_in("boxart")?.len(), on.stand_ins);
+
+    // Now a source has real covers (all but Pitfall): those replace the
+    // stand-ins, and Pitfall keeps its flyer.
+    let mut scrapers: Vec<Box<dyn Scraper>> = vec![Box::new(FakeScraper), Box::new(FlyersOnly)];
+    let up = scrape_library(&lib, &mut scrapers, &kinds, &[], &retry, &Silent)?;
+    assert_eq!(up.upgraded + up.still_stand_ins, on.stand_ins);
+    assert!(up.upgraded > 0);
+    assert_eq!(up.still_stand_ins, 1);
+    assert_eq!(lib.roms_with_stand_in("boxart")?.len(), 1);
+    assert_eq!(lib.roms_with_media("boxart")?.len(), on.stand_ins);
+    Ok(())
+}
+
 fn collection(lib: &Library, src: PathBuf, profile: &str) -> Result<Collection> {
     import(lib, &[src], &ImportOptions::default(), &Silent)?;
     let mut scrapers: Vec<Box<dyn Scraper>> = vec![Box::new(FakeScraper)];
-    scrape_library(lib, &mut scrapers, &["boxart".into()], &[], false, &Silent)?;
+    scrape_library(
+        lib,
+        &mut scrapers,
+        &["boxart".into()],
+        &[],
+        &ScrapeOptions::default(),
+        &Silent,
+    )?;
     let col = Collection {
         name: "test".into(),
         profile: profile.into(),

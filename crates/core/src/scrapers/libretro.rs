@@ -274,6 +274,19 @@ impl Scraper for LibretroScraper {
         "libretro"
     }
 
+    fn stand_in_cover(
+        &mut self,
+        rom: &Rom,
+        system: &System,
+    ) -> Result<Option<(Vec<u8>, &'static str)>, ScrapeError> {
+        for (kind, what) in [("title", "title screen"), ("snap", "screenshot")] {
+            if let Some(d) = self.fetch(rom, system, kind)? {
+                return Ok(Some((d, what)));
+            }
+        }
+        Ok(None)
+    }
+
     fn kinds(&self) -> &'static [&'static str] {
         &["boxart", "snap", "title"]
     }

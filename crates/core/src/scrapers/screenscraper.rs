@@ -88,8 +88,19 @@ pub fn media_types(kind: &str) -> &'static [&'static str] {
     }
 }
 
+/// Images to use, best first, when a game has no box cover.
+pub const STAND_INS: &[&str] = &["flyer", "mixrbv2", "mixrbv1", "sstitle", "ss"];
+
 pub fn pick_media(medias: &[serde_json::Value], kind: &str) -> Option<String> {
-    for t in media_types(kind) {
+    pick_media_of(medias, media_types(kind)).map(|(_, u)| u)
+}
+
+/// The first of `types` the game has (in the preferred region), with its type.
+pub fn pick_media_of(
+    medias: &[serde_json::Value],
+    types: &[&'static str],
+) -> Option<(&'static str, String)> {
+    for t in types {
         let best = medias
             .iter()
             .filter(|m| m["type"].as_str() == Some(t) && m["url"].as_str().is_some())
@@ -101,7 +112,7 @@ pub fn pick_media(medias: &[serde_json::Value], kind: &str) -> Option<String> {
                     .unwrap_or(REGION_ORDER.len())
             });
         if let Some(m) = best {
-            return m["url"].as_str().map(String::from);
+            return m["url"].as_str().map(|u| (*t, u.to_string()));
         }
     }
     None
@@ -232,6 +243,30 @@ impl Scraper for ScreenScraper {
     fn genre(&self, rom: &Rom) -> Option<String> {
         game_genre(self.games.get(&rom.id)?.as_ref()?)
     }
+
+    fn stand_in_cover(
+        &mut self,
+        rom: &Rom,
+        system: &System,
+    ) -> Result<Option<(Vec<u8>, &'static str)>, ScrapeError> {
+        // Usually already looked up for the cover, so this costs no quota.
+        let Some(game) = self.game(rom, system)? else {
+            return Ok(None);
+        };
+        let medias = game["medias"].as_array().cloned().unwrap_or_default();
+        let Some((t, url)) = pick_media_of(&medias, STAND_INS) else {
+            return Ok(None);
+        };
+        let what = match t {
+            "flyer" => "flyer",
+            "sstitle" => "title screen",
+            "ss" => "screenshot",
+            _ => "mix image",
+        };
+        Ok((self.fetch)(&url)
+            .map_err(|e| ScrapeError::Skip(e.to_string()))?
+            .map(|d| (d, what)))
+    }
 }
 
 /// The main genre of a ScreenScraper game, in English if it has it.
@@ -254,6 +289,20 @@ pub fn game_genre(game: &serde_json::Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stand_ins_prefer_a_flyer_to_a_screenshot() {
+        let m = serde_json::json!([
+            {"type": "ss", "region": "wor", "url": "https://x/ss.png"},
+            {"type": "flyer", "region": "jp", "url": "https://x/flyer.png"},
+        ]);
+        let m = m.as_array().unwrap();
+        assert_eq!(pick_media(m, "boxart"), None);
+        assert_eq!(
+            pick_media_of(m, STAND_INS),
+            Some(("flyer", "https://x/flyer.png".to_string()))
+        );
+    }
 
     #[test]
     fn genre_from_game() {

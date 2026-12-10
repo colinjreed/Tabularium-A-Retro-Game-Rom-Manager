@@ -14,7 +14,31 @@ pub struct ArtworkPage {
     pub screenscraper: bool,
     pub screenscraper_first: bool,
     pub kinds: Vec<String>,
+    /// No cover anywhere: use a flyer, title screen or screenshot instead.
+    pub stand_ins: bool,
+    /// Look again for real box art for games using a stand-in.
+    pub retry_stand_ins: bool,
     pub result: Option<ScrapeReport>,
+    /// Tidy up's "Box art by system" panel is open.
+    pub show_coverage: bool,
+    /// Box art per system, worked out when the panel opens and again when
+    /// the library changes: (library size, games with art) it was made for.
+    coverage: Option<((usize, usize), Coverage)>,
+}
+
+/// Box art per system, most missing first.
+#[derive(Default)]
+struct Coverage {
+    systems: Vec<SystemCoverage>,
+    bios: usize,
+}
+
+struct SystemCoverage {
+    system: String,
+    games: usize,
+    with_art: usize,
+    /// Titles of the games without box art, sorted.
+    missing: Vec<String>,
 }
 
 impl Default for ArtworkPage {
@@ -24,7 +48,11 @@ impl Default for ArtworkPage {
             screenscraper: false,
             screenscraper_first: true,
             kinds: vec!["boxart".into()],
+            stand_ins: true,
+            retry_stand_ins: false,
             result: None,
+            show_coverage: false,
+            coverage: None,
         }
     }
 }
@@ -96,6 +124,26 @@ impl RomApp {
                     }
                 }
             });
+            ui.add_enabled_ui(self.artwork.kinds.iter().any(|k| k == "boxart"), |ui| {
+                ui.checkbox(
+                    &mut self.artwork.stand_ins,
+                    "No box art anywhere? Use a flyer, title screen or screenshot instead",
+                )
+                .on_hover_text(
+                    "Arcade games and many computer games were never sold in a box, or \
+                     nobody has scanned one. ScreenScraper often has a flyer or screenshot \
+                     for them, and it comes with the same lookup, so it costs no extra quota.",
+                );
+                ui.checkbox(
+                    &mut self.artwork.retry_stand_ins,
+                    "Next download: look again for real box art for games using a stand-in",
+                )
+                .on_hover_text(
+                    "Box art databases grow, so a cover may exist now. A real cover replaces \
+                     the stand-in; if there still isn't one, the stand-in stays. Uses one \
+                     ScreenScraper lookup per stand-in game.",
+                );
+            });
         });
     }
 
@@ -130,6 +178,19 @@ impl RomApp {
                 ))
                 .strong(),
             );
+            if r.stand_ins > 0 {
+                ui.label(format!(
+                    "{} game(s) with no box art anywhere got a flyer, title screen or \
+                     screenshot instead",
+                    r.stand_ins
+                ));
+            }
+            if r.upgraded > 0 || r.still_stand_ins > 0 {
+                ui.label(format!(
+                    "Looked again: {} stand-in(s) replaced by real box art, {} still without one",
+                    r.upgraded, r.still_stand_ins
+                ));
+            }
             if r.genres > 0 {
                 ui.label(format!("Genres from ScreenScraper: {} game(s)", r.genres));
             }
@@ -188,6 +249,103 @@ impl RomApp {
         ui.add_space(8.0);
     }
 
+    /// Tidy up's panel: how much box art each system has, and which games
+    /// are still without.
+    pub fn art_coverage(&mut self, ui: &mut Ui) {
+        if !self.artwork.show_coverage {
+            return;
+        }
+        let key = (self.data.roms.len(), self.data.with_art.len());
+        if self.artwork.coverage.as_ref().map(|c| c.0) != Some(key) {
+            let mut by: std::collections::BTreeMap<&str, SystemCoverage> = Default::default();
+            let mut bios = 0;
+            for r in &self.data.roms {
+                if tabularium_core::scrape::is_bios(r) {
+                    bios += 1;
+                    continue;
+                }
+                let e = by
+                    .entry(r.system.as_str())
+                    .or_insert_with(|| SystemCoverage {
+                        system: r.system.clone(),
+                        games: 0,
+                        with_art: 0,
+                        missing: vec![],
+                    });
+                e.games += 1;
+                if self.data.with_art.contains(&r.id) {
+                    e.with_art += 1;
+                } else {
+                    e.missing.push(r.title.clone());
+                }
+            }
+            let mut systems: Vec<SystemCoverage> = by.into_values().collect();
+            for s in &mut systems {
+                s.missing.sort_by_key(|t| t.to_lowercase());
+            }
+            systems.sort_by_key(|s| (std::cmp::Reverse(s.missing.len()), s.system.clone()));
+            self.artwork.coverage = Some((key, Coverage { systems, bios }));
+        }
+        let Some((_, cov)) = &self.artwork.coverage else {
+            return;
+        };
+        let mut close = false;
+        card(ui, |ui| {
+            section(ui, "Box art by system");
+            let games: usize = cov.systems.iter().map(|s| s.games).sum();
+            let with: usize = cov.systems.iter().map(|s| s.with_art).sum();
+            ui.label(format!(
+                "{with} of {games} games have box art ({}%)",
+                percent(with, games)
+            ));
+            if cov.bios > 0 {
+                ui.label(
+                    RichText::new(format!(
+                        "{} BIOS file(s) left out: they aren't games and have no art.",
+                        cov.bios
+                    ))
+                    .weak(),
+                );
+            }
+            ui.label(
+                RichText::new("Most missing first. Open a system to see its games without art.")
+                    .weak(),
+            );
+            ui.add_space(4.0);
+            for s in &cov.systems {
+                let name = tabularium_core::systems::name_of(&s.system);
+                let head = format!(
+                    "{name}: {} of {} ({}%)",
+                    s.with_art,
+                    s.games,
+                    percent(s.with_art, s.games)
+                );
+                if s.missing.is_empty() {
+                    ui.label(RichText::new(format!("✔ {head}")).weak());
+                    continue;
+                }
+                egui::CollapsingHeader::new(format!("{head} · {} without", s.missing.len()))
+                    .id_salt(("coverage", &s.system))
+                    .show(ui, |ui| {
+                        for t in s.missing.iter().take(1000) {
+                            ui.label(t);
+                        }
+                        if s.missing.len() > 1000 {
+                            ui.label(
+                                RichText::new(format!("…and {} more", s.missing.len() - 1000))
+                                    .weak(),
+                            );
+                        }
+                    });
+            }
+            close = ui.small_button("Close").clicked();
+        });
+        if close {
+            self.artwork.show_coverage = false;
+        }
+        ui.add_space(8.0);
+    }
+
     /// The artwork settings, for running a download on another thread.
     pub(crate) fn art_job(&self) -> ArtJob {
         ArtJob {
@@ -195,6 +353,8 @@ impl RomApp {
             screenscraper: self.artwork.screenscraper,
             screenscraper_first: self.artwork.screenscraper_first,
             kinds: self.artwork.kinds.clone(),
+            stand_ins: self.artwork.stand_ins,
+            retry_stand_ins: self.artwork.retry_stand_ins,
             creds: self.settings.screenscraper.clone(),
             cutoff: self.settings.match_cutoff,
         }
@@ -206,6 +366,8 @@ impl RomApp {
             return;
         };
         let job = self.art_job();
+        // A one-off: the next run looks again, later ones don't.
+        self.artwork.retry_stand_ins = false;
         self.artwork.result = None;
         self.job = Some(Job::spawn(
             "Downloading artwork",
@@ -228,6 +390,8 @@ pub(crate) struct ArtJob {
     screenscraper: bool,
     screenscraper_first: bool,
     pub kinds: Vec<String>,
+    stand_ins: bool,
+    retry_stand_ins: bool,
     creds: tabularium_core::scrapers::screenscraper::Credentials,
     cutoff: f64,
 }
@@ -265,5 +429,22 @@ pub(crate) fn run_art(
     if let Err(e) = tabularium_core::metadata::enrich(lib, &default_fetcher(), rep) {
         rep.log(e.to_string());
     }
-    scrape_library(lib, &mut scrapers, &job.kinds, &[], false, rep).map_err(|e| e.to_string())
+    scrape_library(
+        lib,
+        &mut scrapers,
+        &job.kinds,
+        &[],
+        &tabularium_core::scrape::ScrapeOptions {
+            refresh: false,
+            stand_ins: job.stand_ins,
+            retry_stand_ins: job.retry_stand_ins,
+        },
+        rep,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Whole percent, rounded down so 99.6% never shows as 100%.
+fn percent(part: usize, whole: usize) -> usize {
+    (part * 100).checked_div(whole).unwrap_or(100)
 }
