@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4
+
+### Behind the scenes
+- Updated the web-request and folder-scanning libraries to their latest
+  versions.
+
 ## 0.3.3
 
 ### Added
