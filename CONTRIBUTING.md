@@ -86,6 +86,15 @@ screenshots if they no longer match) in the same pull request.
 `cargo deny check` (run on every build) checks dependencies for security
 advisories, licenses and sources; see `deny.toml`.
 
+Dependabot opens weekly pull requests for library updates, and a weekly
+scheduled check merges the ones whose build passes. Those updates also ride
+along with other work: when opening a pull request, merge any open
+Dependabot pull requests first (each one green and mergeable, one at a time),
+then bring `main` into your branch so it's built and tested with them, and
+mention them in the changelog under *Behind the scenes* (or *Security* for an
+advisory fix). Leave one open if it needs a large or risky code change, and
+say why in your pull request.
+
 ## Where things live
 
 * `crates/core`: everything that isn't UI (system detection, the library
