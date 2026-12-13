@@ -449,6 +449,37 @@ fn nextui_muos_paths_and_budget() -> Result<()> {
     Ok(())
 }
 
+/// Remembers the byte progress an export reports.
+#[derive(Default)]
+struct BytesSeen(Mutex<Vec<(u64, u64)>>);
+
+impl tabularium_core::progress::Reporter for BytesSeen {
+    fn progress(&self, _: usize, _: usize, _: &str) {}
+    fn log(&self, _: String) {}
+    fn bytes(&self, done: u64, total: u64) {
+        self.0.lock().unwrap().push((done, total));
+    }
+}
+
+#[test]
+fn card_copies_report_bytes_for_time_remaining() -> Result<()> {
+    let (t, lib, src) = setup();
+    let col = collection(&lib, src, "onion")?;
+    let sel = collection::resolve(&lib, &col)?;
+    for _ in 0..2 {
+        // The second copy finds everything already there; it still counts.
+        let seen = BytesSeen::default();
+        collection::export(&lib, &col, &t.path().join("card"), &force(), &seen)?;
+        let seen = seen.0.into_inner().unwrap();
+        assert_eq!(seen.first(), Some(&(0, sel.size())));
+        assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "never goes back");
+        let &(done, total) = seen.last().unwrap();
+        assert_eq!(total, sel.size());
+        assert!(done > total / 2 && done <= total, "{done} of {total}");
+    }
+    Ok(())
+}
+
 #[test]
 fn export_romm_library() -> Result<()> {
     let (t, lib, src) = setup();

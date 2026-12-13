@@ -496,23 +496,40 @@ impl RomApp {
     fn status_bar(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         if let Some(job) = &self.job {
-            let (done, total, current) = {
+            let (done, total, current, bytes, eta) = {
                 let s = job.state.lock().unwrap();
-                (s.done, s.total, s.current.clone())
+                let bytes = (s.bytes_total > 0).then_some((s.bytes_done, s.bytes_total));
+                (
+                    s.done,
+                    s.total,
+                    s.current.clone(),
+                    bytes,
+                    s.eta.remaining(std::time::Instant::now()),
+                )
             };
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(RichText::new(&job.title).strong());
-                let frac = if total > 0 {
-                    done as f32 / total as f32
-                } else {
-                    0.0
+                let frac = match bytes {
+                    Some((d, t)) => d as f32 / t as f32,
+                    None if total > 0 => done as f32 / total as f32,
+                    None => 0.0,
                 };
                 // The count goes beside the bar, not on it: some themes'
                 // bar colours make text on the bar unreadable.
                 ui.add(egui::ProgressBar::new(frac).desired_width(220.0));
                 if total > 0 {
                     ui.label(format!("{done} / {total}"));
+                }
+                if let Some((d, t)) = bytes {
+                    ui.label(format!(
+                        "· {} of {}",
+                        tabularium_core::human_size(d),
+                        tabularium_core::human_size(t)
+                    ));
+                }
+                if let Some(left) = eta {
+                    ui.label(format!("· {}", crate::jobs::eta_text(left)));
                 }
                 ui.label(RichText::new(current).weak());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

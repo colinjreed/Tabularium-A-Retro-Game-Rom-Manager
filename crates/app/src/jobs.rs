@@ -1,9 +1,11 @@
 //! Long-running work (import, scraping, export…) runs on a background thread
 //! and reports progress to the UI through shared state.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tabularium_core::bios::ImportOutcome;
 use tabularium_core::collection::ExportReport;
 use tabularium_core::import::ImportReport;
@@ -58,9 +60,80 @@ pub enum JobOutput {
 pub struct JobState {
     pub done: usize,
     pub total: usize,
+    /// Bytes handled and to handle, for work measured in bytes (card copies).
+    pub bytes_done: u64,
+    pub bytes_total: u64,
     pub current: String,
     pub log: Vec<String>,
     pub output: Option<JobOutput>,
+    pub eta: Eta,
+}
+
+impl JobState {
+    /// How far along the work is, 0 to 1: by bytes where known, else by count.
+    fn fraction(&self) -> Option<f64> {
+        if self.bytes_total > 0 {
+            Some(self.bytes_done as f64 / self.bytes_total as f64)
+        } else if self.total > 0 {
+            Some(self.done as f64 / self.total as f64)
+        } else {
+            None
+        }
+    }
+}
+
+/// Time-remaining estimate from the recent pace, so it adapts when work
+/// speeds up (files already on the card) or slows down (a big disc image).
+#[derive(Default)]
+pub struct Eta {
+    /// (when, fraction done), oldest first, covering the last `WINDOW`.
+    samples: VecDeque<(Instant, f64)>,
+}
+
+impl Eta {
+    /// How far back the pace is measured.
+    const WINDOW: Duration = Duration::from_secs(60);
+    /// No estimate until the pace has been watched this long.
+    const SETTLE: Duration = Duration::from_secs(5);
+
+    pub fn record(&mut self, now: Instant, frac: f64) {
+        // Going backwards means a new stage of the work started.
+        if self.samples.back().is_some_and(|&(_, f)| frac < f) {
+            self.samples.clear();
+        }
+        self.samples.push_back((now, frac));
+        while self.samples.len() > 2 && now.duration_since(self.samples[1].0) >= Self::WINDOW {
+            self.samples.pop_front();
+        }
+    }
+
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        let &(t0, f0) = self.samples.front()?;
+        let &(_, f1) = self.samples.back()?;
+        let span = now.duration_since(t0);
+        if span < Self::SETTLE || f1 >= 1.0 || f1 <= f0 {
+            return None;
+        }
+        let per_sec = (f1 - f0) / span.as_secs_f64();
+        Some(Duration::from_secs_f64((1.0 - f1) / per_sec))
+    }
+}
+
+/// "about 6 min left" and the like.
+pub fn eta_text(left: Duration) -> String {
+    let mins = left.as_secs().div_ceil(60);
+    match mins {
+        0 | 1 => "less than a minute left".into(),
+        2..=59 => format!("about {mins} min left"),
+        _ => {
+            let (h, m) = (mins / 60, mins % 60);
+            if m == 0 {
+                format!("about {h} h left")
+            } else {
+                format!("about {h} h {m} min left")
+            }
+        }
+    }
 }
 
 pub struct Job {
@@ -78,9 +151,30 @@ struct JobReporter {
 impl Reporter for JobReporter {
     fn progress(&self, done: usize, total: usize, current: &str) {
         let mut s = self.state.lock().unwrap();
+        if total != s.total {
+            // A new stage with its own count.
+            s.eta = Eta::default();
+        }
         s.done = done;
         s.total = total;
         s.current = current.to_string();
+        if let Some(f) = s.fraction() {
+            s.eta.record(Instant::now(), f);
+        }
+        drop(s);
+        self.ctx.request_repaint();
+    }
+
+    fn bytes(&self, done: u64, total: u64) {
+        let mut s = self.state.lock().unwrap();
+        if total != s.bytes_total {
+            s.eta = Eta::default();
+        }
+        s.bytes_done = done;
+        s.bytes_total = total;
+        if let Some(f) = s.fraction() {
+            s.eta.record(Instant::now(), f);
+        }
         drop(s);
         self.ctx.request_repaint();
     }
@@ -142,5 +236,43 @@ impl Job {
 
     pub fn cancel_requested(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod eta_tests {
+    use super::*;
+
+    #[test]
+    fn estimate_follows_the_recent_pace() {
+        let t = Instant::now();
+        let s = Duration::from_secs;
+        let mut e = Eta::default();
+        e.record(t, 0.0);
+        e.record(t + s(2), 0.02);
+        // Too early to say.
+        assert_eq!(e.remaining(t + s(2)), None);
+        // 10% in 10 s: 90% to go takes 90 s.
+        e.record(t + s(10), 0.10);
+        assert_eq!(e.remaining(t + s(10)).map(|d| d.as_secs()), Some(90));
+        // A minute later the old fast start has dropped out of the window
+        // and the slower pace counts: 1% every 10 s from here.
+        for i in 1..=7 {
+            e.record(t + s(10 + 10 * i), 0.10 + 0.01 * i as f64);
+        }
+        let left = e.remaining(t + s(80)).unwrap().as_secs();
+        assert!((820..=840).contains(&left), "{left}");
+        // A new stage starts over.
+        e.record(t + s(81), 0.0);
+        assert_eq!(e.remaining(t + s(81)), None);
+    }
+
+    #[test]
+    fn readable_times() {
+        let s = Duration::from_secs;
+        assert_eq!(eta_text(s(20)), "less than a minute left");
+        assert_eq!(eta_text(s(330)), "about 6 min left");
+        assert_eq!(eta_text(s(3600)), "about 1 h left");
+        assert_eq!(eta_text(s(4800)), "about 1 h 20 min left");
     }
 }

@@ -81,7 +81,8 @@ Tell Tabularium which handheld a card is for and it handles the fiddly bits:
   games, the game lists your firmware reads, and the BIOS files your
   systems need.
 * **Quick updates.** Copying again only sends what changed, and clearing
-  out old games never touches your saves.
+  out old games never touches your saves. A progress bar shows how much is
+  copied and about how long is left.
 * **Or a server.** Pick *RomM* as the firmware and a "card" becomes a
   ready-made [RomM](https://github.com/rommapp/romm) library on your NAS,
   with RomM's folder names and one folder per multi-disc game.
