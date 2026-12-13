@@ -428,21 +428,37 @@ struct Writer<'a> {
     dry_run: bool,
     written: BTreeSet<String>,
     report: ExportReport,
+    rep: &'a dyn Reporter,
+    /// Bytes of game files handled so far (copied or already there), and
+    /// the whole selection's size, for time-remaining estimates.
+    bytes_done: u64,
+    bytes_total: u64,
 }
 
+/// Report copy progress about this often, so a 4 GB disc image doesn't sit
+/// at one spot for minutes.
+const PROGRESS_STEP: u64 = 8 << 20;
+
 impl Writer<'_> {
+    fn advance(&mut self, n: u64) {
+        self.bytes_done = (self.bytes_done + n).min(self.bytes_total);
+        self.rep.bytes(self.bytes_done, self.bytes_total);
+    }
+
     fn copy(&mut self, src: &Path, rel: &str) -> std::io::Result<()> {
         self.written.insert(rel.to_string());
         let dst = self.dest.join(rel);
         let size = fs::metadata(src)?.len();
         if fs::metadata(&dst).map(|m| m.len() == size).unwrap_or(false) {
             self.report.unchanged += 1;
+            self.advance(size);
             return Ok(());
         }
         self.report.planned.push(rel.to_string());
         self.report.copied += 1;
         self.report.bytes_copied += size;
         if self.dry_run {
+            self.advance(size);
             return Ok(());
         }
         fs::create_dir_all(dst.parent().unwrap())?;
@@ -450,8 +466,40 @@ impl Writer<'_> {
             "{}.part",
             dst.file_name().unwrap().to_string_lossy()
         ));
-        fs::copy(src, &tmp)?;
+        self.copy_reporting(src, &tmp)?;
         fs::rename(&tmp, &dst)
+    }
+
+    /// Copy a file, reporting progress as it goes.
+    fn copy_reporting(&mut self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        use std::io::{Read, Write};
+        let mut from = fs::File::open(src)?;
+        let mut to = std::io::BufWriter::with_capacity(1 << 20, fs::File::create(dst)?);
+        let mut buf = vec![0u8; 1 << 20];
+        let mut pending = 0u64;
+        let mut total = 0u64;
+        loop {
+            let n = from.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            to.write_all(&buf[..n])?;
+            pending += n as u64;
+            total += n as u64;
+            if pending >= PROGRESS_STEP {
+                self.advance(pending);
+                pending = 0;
+            }
+        }
+        let file = to.into_inner().map_err(|e| e.into_error())?;
+        // Big files: wait until they're really on the card, or progress runs
+        // ahead into the computer's write cache and then stalls at the end.
+        // (Syncing every small file would slow copies of thousands of them.)
+        if total >= 8 * PROGRESS_STEP {
+            file.sync_all()?;
+        }
+        self.advance(pending);
+        Ok(())
     }
 
     fn copy_dir(&mut self, src: &Path, rel: &str) -> std::io::Result<()> {
@@ -548,7 +596,11 @@ pub fn export(
         dry_run: opts.dry_run,
         written: BTreeSet::new(),
         report: ExportReport::default(),
+        rep,
+        bytes_done: 0,
+        bytes_total: sel.size(),
     };
+    w.rep.bytes(0, w.bytes_total);
     w.report.roms = sel.roms.len();
     if let (Some(d), Some(h)) = (col.device(), &history) {
         w.report.suggest_playable = compat::suggestions_from_play(lib, d.chip, &h.played)?;

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.3
+
+### Added
+- **Time remaining.** Copying to a card now shows how much has been copied
+  (e.g. "9.1 GB of 29.2 GB") and about how long is left, worked out from
+  the recent copy speed, so it keeps up as big disc images and
+  already-copied games go by. Other long jobs, like artwork downloads and
+  imports, show time remaining too.
+
+### Changed
+- Large files (64 MB and up) are flushed to the card before the copy moves
+  on, so progress matches what's really been written.
+
 ## 0.3.2
 
 ### Added

@@ -9,6 +9,9 @@ pub trait Reporter: Sync {
     fn cancelled(&self) -> bool {
         false
     }
+    /// `done` of `total` bytes handled, for work measured in bytes (copying
+    /// to a card), where a count of games says little about time left.
+    fn bytes(&self, _done: u64, _total: u64) {}
 }
 
 /// Reporter that ignores everything (for tests and scripts).
