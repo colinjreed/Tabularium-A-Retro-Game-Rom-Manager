@@ -113,13 +113,16 @@ fn sha1s(path: &Path) -> ([u8; 20], [u8; 20]) {
     (c.header().raw_sha1().unwrap(), c.header().sha1().unwrap())
 }
 
-fn chdman() -> Option<std::path::PathBuf> {
+/// The installed chdman and the commands it knows (older ones have no
+/// `createdvd`).
+fn chdman() -> Option<(std::path::PathBuf, String)> {
     let out = std::process::Command::new("chdman")
-        .arg("--help")
+        .arg("help")
         .output()
         .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.contains("chdman").then(|| "chdman".into())
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    text.contains("chdman").then(|| ("chdman".into(), text))
 }
 
 /// Write the sheets and tracks of several kinds of disc.
@@ -169,12 +172,16 @@ fn discs(dir: &Path) -> Vec<(&'static str, &'static str)> {
 
 #[test]
 fn chds_hold_exactly_what_chdman_would_make() {
-    let Some(chdman) = chdman() else {
+    let Some((chdman, commands)) = chdman() else {
         eprintln!("chdman isn't installed; skipping the comparison");
         return;
     };
     let t = tempfile::tempdir().unwrap();
     for (sheet, cmd) in discs(t.path()) {
+        if !commands.contains(cmd) {
+            eprintln!("this chdman has no {cmd}; skipping {sheet}");
+            continue;
+        }
         let src = t.path().join(sheet);
         let theirs = t.path().join(format!("{sheet}.chdman.chd"));
         let ok = std::process::Command::new(&chdman)
