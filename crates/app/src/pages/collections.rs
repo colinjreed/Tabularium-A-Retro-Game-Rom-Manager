@@ -31,6 +31,10 @@ pub struct CollectionsPage {
     pub export_result: Option<(ExportReport, PathBuf, bool)>,
     pub dest: Option<PathBuf>,
     confirm_delete: bool,
+    /// Save backups of the current card: (card name, newest first).
+    pub backups: Option<(String, Vec<tabularium_core::saves::Backup>)>,
+    /// The backup waiting for "Put back on the card?".
+    confirm_restore: Option<tabularium_core::saves::Backup>,
     error: Option<String>,
     tab: CardTab,
 }
@@ -167,6 +171,14 @@ impl RomApp {
                         self.card_copy(ui, &root);
                     });
                     ui.add_space(8.0);
+                    if let Some(col) = self.cards.current.clone().filter(|c| c.profile().is_card())
+                    {
+                        card(ui, |ui| {
+                            section(ui, "Saves");
+                            self.card_saves(ui, &root, &col);
+                        });
+                        ui.add_space(8.0);
+                    }
                     if self.card_extras(ui) {
                         self.cards.touch(now);
                     }
@@ -975,6 +987,9 @@ impl RomApp {
                         "Cancelled part-way. Run it again to finish.",
                     );
                 }
+                if let Some(sv) = &rep.saves {
+                    ui.label(sv.summary());
+                }
                 if let Some(h) = &rep.history {
                     if h.found > 0 {
                         ui.label(format!(
@@ -1053,6 +1068,156 @@ impl RomApp {
         }
     }
 
+    /// Back up the card's saves, and put an earlier backup back.
+    fn card_saves(&mut self, ui: &mut Ui, root: &std::path::Path, col: &Collection) {
+        use tabularium_core::saves;
+        let profile = col.profile();
+        ui.label(RichText::new(saves::where_saves_are(profile)).weak());
+        ui.checkbox(
+            &mut self.cards.export_opts.backup_saves,
+            "Back up saves each time I copy to the card",
+        )
+        .on_hover_text(format!(
+            "Copies your game saves into the library before copying games. \
+             A new backup is made only when a save changed, and the last {} are kept.",
+            saves::KEEP
+        ));
+        if self.cards.backups.as_ref().map(|(n, _)| n) != Some(&col.name) {
+            self.cards.backups = Some((col.name.clone(), saves::list(root, &col.name)));
+        }
+        let backups = self
+            .cards
+            .backups
+            .as_ref()
+            .map(|(_, b)| b.clone())
+            .unwrap_or_default();
+        let can = self.cards.dest.is_some() && !self.busy();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(can, egui::Button::new("Back up saves now"))
+                .clicked()
+            {
+                self.start_backup_saves(ui.ctx(), root);
+            }
+            let dir = saves::card_dir(root, &col.name);
+            if dir.is_dir() && ui.button("Open backups folder").clicked() {
+                let _ = open::that(&dir);
+            }
+        });
+        if !backups.is_empty() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            egui::CollapsingHeader::new(format!("Save backups ({})", backups.len()))
+                .id_salt("save-backups")
+                .show(ui, |ui| {
+                    for b in &backups {
+                        ui.horizontal(|ui| {
+                            ui.label(format!(
+                                "{} · {} · {} file(s), {}",
+                                tabularium_core::utc_date(b.created),
+                                ago(now - b.created),
+                                b.files,
+                                human_size(b.bytes)
+                            ));
+                            if ui
+                                .add_enabled(
+                                    can && b.profile == profile.id,
+                                    egui::Button::new("Restore…").small(),
+                                )
+                                .on_disabled_hover_text(if b.profile != profile.id {
+                                    "This backup is from a card set up for another firmware."
+                                } else {
+                                    "Choose the SD card first."
+                                })
+                                .clicked()
+                            {
+                                self.cards.confirm_restore = Some(b.clone());
+                            }
+                        });
+                    }
+                });
+        }
+        self.restore_dialog(ui, root);
+    }
+
+    fn restore_dialog(&mut self, ui: &mut Ui, root: &std::path::Path) {
+        let Some(b) = self.cards.confirm_restore.clone() else {
+            return;
+        };
+        let dest = self
+            .cards
+            .dest
+            .as_ref()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default();
+        let mut go = false;
+        let m = egui::Modal::new(egui::Id::unique("restore-saves")).show(ui.ctx(), |ui| {
+            ui.set_max_width(420.0);
+            ui.heading("Put these saves back on the card?");
+            ui.label(format!(
+                "The {} save file(s) from {} go back to {dest}, replacing the ones there.",
+                b.files,
+                tabularium_core::utc_date(b.created)
+            ));
+            ui.label(
+                "The card's saves are backed up first, so you can undo this. \
+                 Saves for other games stay as they are.",
+            );
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Restore").strong()).clicked() {
+                    go = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.cards.confirm_restore = None;
+                }
+            });
+        });
+        if go {
+            self.cards.confirm_restore = None;
+            self.start_restore_saves(ui.ctx(), root, b.id);
+        } else if m.should_close() {
+            self.cards.confirm_restore = None;
+        }
+    }
+
+    fn start_backup_saves(&mut self, ctx: &egui::Context, root: &std::path::Path) {
+        let (Some(col), Some(dest)) = (self.cards.current.clone(), self.cards.dest.clone()) else {
+            return;
+        };
+        let root = root.to_path_buf();
+        self.job =
+            Some(Job::spawn(
+                "Backing up saves",
+                ctx,
+                move |rep| match tabularium_core::saves::backup(
+                    &root,
+                    &col.name,
+                    col.profile(),
+                    &dest,
+                    rep,
+                ) {
+                    Ok(r) => JobOutput::SavesBackedUp(r),
+                    Err(e) => JobOutput::Error(e.to_string()),
+                },
+            ));
+    }
+
+    fn start_restore_saves(&mut self, ctx: &egui::Context, root: &std::path::Path, id: String) {
+        let (Some(col), Some(dest)) = (self.cards.current.clone(), self.cards.dest.clone()) else {
+            return;
+        };
+        let root = root.to_path_buf();
+        self.job = Some(Job::spawn("Putting saves back", ctx, move |rep| {
+            match tabularium_core::saves::restore(&root, &col.name, &id, col.profile(), &dest, rep)
+            {
+                Ok(r) => JobOutput::SavesRestored(r),
+                Err(e) => JobOutput::Error(e.to_string()),
+            }
+        }));
+    }
+
     fn start_read_history(&mut self, ctx: &egui::Context, root: &std::path::Path) {
         let (Some(col), Some(dest)) = (self.cards.current.clone(), self.cards.dest.clone()) else {
             return;
@@ -1095,7 +1260,7 @@ impl RomApp {
                 .and_then(|lib| collection::export(&lib, &col, &dest, &opts, rep))
             {
                 Ok(report) => JobOutput::Export {
-                    report,
+                    report: Box::new(report),
                     dest,
                     dry_run,
                 },
@@ -1135,5 +1300,17 @@ impl RomApp {
         if m.should_close() {
             self.cards.confirm_delete = false;
         }
+    }
+}
+
+/// "3 days ago"-style age of a backup.
+fn ago(secs: f64) -> String {
+    let m = (secs / 60.0).max(0.0) as u64;
+    match m {
+        0 => "just now".into(),
+        1..=59 => format!("{m} min ago"),
+        60..=1439 => format!("{} h ago", m / 60),
+        1440..=2879 => "yesterday".into(),
+        _ => format!("{} days ago", m / 1440),
     }
 }

@@ -2,6 +2,17 @@
 
 ## 0.3.4
 
+### Added
+- **Save backups.** Copying to a card now first copies its game saves and
+  save states into the library (`saves/<card name>/`). A new backup is
+  only made when a save has changed, and the last 10 are kept. The new
+  *Saves* panel on a card's *Copy to card* tab can back up any time, list
+  the backups, and put one back on the card. Anything on the card is
+  backed up again before it's replaced, so a restore can be undone. Works
+  with Onion OS, muOS, Knulli/Batocera (including a Batocera PC's
+  network share), NextUI/MinUI, ArkOS/ROCKNIX/AmberELEC, and RetroArch on
+  ES-DE cards.
+
 ### Behind the scenes
 - Updated the web-request and folder-scanning libraries to their latest
   versions.

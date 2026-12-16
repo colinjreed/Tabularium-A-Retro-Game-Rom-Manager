@@ -22,12 +22,14 @@ pub enum JobOutput {
     /// The Trash emptied for good.
     EmptiedTrash(tabularium_core::library::EmptyTrash),
     Export {
-        report: ExportReport,
+        report: Box<ExportReport>,
         dest: PathBuf,
         dry_run: bool,
     },
     BiosImport(Vec<(PathBuf, ImportOutcome)>),
     History(tabularium_core::playhistory::PlayReport),
+    SavesBackedUp(tabularium_core::saves::BackupReport),
+    SavesRestored(tabularium_core::saves::RestoreReport),
     Genres(tabularium_core::metadata::GenreReport),
     /// Disc games re-checksummed by their tracks.
     DiscsRechecked(usize),

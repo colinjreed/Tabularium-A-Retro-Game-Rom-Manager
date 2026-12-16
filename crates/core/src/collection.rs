@@ -356,6 +356,8 @@ pub struct ExportOptions {
     pub ignore_free_space: bool,
     /// Read play history from the card before copying.
     pub read_history: bool,
+    /// Back up the card's saves into the library before copying.
+    pub backup_saves: bool,
 }
 
 impl Default for ExportOptions {
@@ -367,6 +369,7 @@ impl Default for ExportOptions {
             bios: true,
             ignore_free_space: false,
             read_history: true,
+            backup_saves: true,
         }
     }
 }
@@ -382,6 +385,8 @@ pub struct ExportReport {
     pub bytes_copied: u64,
     pub bios: bios::InstallReport,
     pub history: Option<crate::playhistory::PlayReport>,
+    /// The card's saves, backed up before copying.
+    pub saves: Option<crate::saves::BackupReport>,
     /// Games played on this card that aren't rated for its device yet,
     /// in systems it runs only in part: probably Playable.
     pub suggest_playable: Vec<Rom>,
@@ -562,6 +567,19 @@ pub fn export(
 ) -> Result<ExportReport> {
     let profile = col.profile();
     let art_kind = col.art_kind.clone().unwrap_or_else(|| "boxart".into());
+    // Keep a copy of the card's saves before anything else happens to it.
+    let mut save_warning = None;
+    let saves = if opts.backup_saves && !opts.dry_run && profile.is_card() && dest.is_dir() {
+        match crate::saves::backup(&lib.root, &col.name, profile, dest, rep) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                save_warning = Some(format!("Couldn't back up the card's saves: {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
     // Pick up what was played on the card before touching it.
     let history = if opts.read_history && dest.exists() {
         match crate::playhistory::read_card(lib, dest, profile, &col.folder_overrides, rep) {
@@ -606,6 +624,8 @@ pub fn export(
         w.report.suggest_playable = compat::suggestions_from_play(lib, d.chip, &h.played)?;
     }
     w.report.history = history;
+    w.report.saves = saves;
+    w.report.warnings.extend(save_warning);
     let mut gamelists: BTreeMap<String, Vec<GamelistEntry>> = BTreeMap::new();
     let mut warnings: BTreeSet<String> = BTreeSet::new();
     let all_units = units(sel.roms.clone());
@@ -822,7 +842,7 @@ pub fn export(
             sel.over_budget.len()
         ));
     }
-    w.report.warnings = warnings.into_iter().collect();
+    w.report.warnings.extend(warnings);
     rep.progress(total, total, "Done");
     Ok(w.report)
 }
