@@ -47,6 +47,9 @@ pub struct Collection {
     /// Which games to leave out for the device.
     #[serde(default)]
     pub card_rule: compat::CardRule,
+    /// Only games that earn RetroAchievements (from the last check).
+    #[serde(default)]
+    pub only_achievements: bool,
 }
 
 impl Default for Collection {
@@ -68,6 +71,7 @@ impl Default for Collection {
             random_seed: 1,
             device: None,
             card_rule: compat::CardRule::default(),
+            only_achievements: false,
         }
     }
 }
@@ -234,6 +238,27 @@ pub fn resolve(lib: &Library, col: &Collection) -> Result<Selection> {
     } else {
         (vec![], vec![])
     };
+    if col.only_achievements {
+        let ra = crate::retroachievements::entries(lib)?;
+        let (keep, drop): (Vec<Rom>, Vec<Rom>) = kept.into_iter().partition(|r| {
+            ra.get(&r.id)
+                .is_some_and(|e| e.status == crate::retroachievements::Status::Yes)
+        });
+        rejected.extend(drop.into_iter().map(|rom| {
+            let reason = match ra.get(&rom.id).map(|e| e.status) {
+                None => "not checked for RetroAchievements yet",
+                Some(crate::retroachievements::Status::OtherVersion) => {
+                    "no achievements for this version"
+                }
+                _ => "no RetroAchievements",
+            };
+            filters::Rejected {
+                rom,
+                reason: reason.into(),
+            }
+        }));
+        kept = keep;
+    }
     // Leave out what the device can't run (hand-picked games stay, flagged).
     let mut compat_sum = CompatSummary::default();
     let device = col.device();

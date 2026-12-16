@@ -160,6 +160,76 @@ fn saves_are_backed_up_and_put_back() {
     assert_eq!(tabularium_core::saves::list(&root, "Mini").len(), 2);
 }
 
+#[test]
+fn retroachievements_are_checked_and_shown() {
+    let _g = one_at_a_time();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = sample_library(tmp.path());
+    // Fresh game lists in the cache, so the check needs no network.
+    let lib = Library::open(&root).unwrap();
+    let cache = tabularium_core::metadata::cache_dir(&lib).join("retroachievements");
+    std::fs::create_dir_all(&cache).unwrap();
+    let puzzle = {
+        use md5::Digest;
+        md5::Md5::digest(b"Puzzle Quest (USA).gb")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    std::fs::write(
+        cache.join("4.json"),
+        format!(
+            r#"[{{"Title":"Puzzle Quest","ID":7,"NumAchievements":12,"Points":90,"Hashes":["{puzzle}"]}},
+               {{"Title":"Space Race","ID":8,"NumAchievements":3,"Points":20,"Hashes":["0000"]}}]"#
+        ),
+    )
+    .unwrap();
+    for c in [1, 3] {
+        std::fs::write(cache.join(format!("{c}.json")), "[]").unwrap();
+    }
+    drop(lib);
+
+    let mut h = app_harness(Some(root.clone()), ThemeId::Standard);
+    h.run();
+    h.get_all_by_role_and_label(Role::Button, "Settings")
+        .next()
+        .unwrap()
+        .click();
+    h.ctx
+        .data_mut(|d| d.insert_persisted(egui::Id::unique("settings-tab"), 3u8));
+    h.run();
+    h.get_by_label("Web API key").click();
+    h.run();
+    h.get_by_label("Web API key").type_text("test-key");
+    h.run();
+    assert_eq!(h.state().settings.retroachievements_key, "test-key");
+    h.get_by_label("Check library").click();
+    finish_job(&mut h);
+
+    h.get_all_by_role_and_label(Role::Button, "Tidy up")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.get_by_label_contains("1 game(s) have achievements");
+    // The other version is listed on the right, with a link to the game.
+    h.get_by_label("1 game(s) need another version");
+    h.get_by_label_contains("Space Race · 3 achievements");
+
+    h.get_all_by_role_and_label(Role::Button, "Library")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.state_mut().view.achievements = crate::pages::library::RaFilter::Yes;
+    h.run();
+    assert!(h.query_by_label_contains("Puzzle Quest").is_some());
+    assert!(h.query_by_label_contains("Space Race").is_none());
+    h.get_by_label_contains("Puzzle Quest").click();
+    h.run();
+    h.get_by_label_contains("12 achievements, 90 points");
+}
+
 /// Screenshots of each theme's library page, compared with the saved ones.
 /// Run `UPDATE_SNAPSHOTS=1 cargo test -p tabularium --features snapshots`
 /// to accept a change on purpose.

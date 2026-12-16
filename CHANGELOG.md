@@ -12,6 +12,15 @@
   with Onion OS, muOS, Knulli/Batocera (including a Batocera PC's
   network share), NextUI/MinUI, ArkOS/ROCKNIX/AmberELEC, and RetroArch on
   ES-DE cards.
+- **RetroAchievements check.** With your RetroAchievements web API key
+  in *Settings > Library*, Tidy up checks which games earn achievements.
+  Each game is fingerprinted the same way RetroArch does it (cartridges,
+  arcade sets, PlayStation 1 and 2, PSP, Sega CD and Saturn), then
+  looked up in the site's list for that system, which is downloaded
+  once a week. Games that only have achievements in another version
+  (another region or revision) are listed with a link to the game's
+  page. The Library shows a 🏆 and can filter by it, and a card can take
+  only games with achievements. *Fix all* runs the check too.
 
 ### Behind the scenes
 - Updated the web-request and folder-scanning libraries to their latest

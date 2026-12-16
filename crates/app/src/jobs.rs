@@ -55,6 +55,8 @@ pub enum JobOutput {
         added: Option<(String, usize)>,
         report: tabularium_core::compat::ApplyReport,
     },
+    /// RetroAchievements checked.
+    Achievements(tabularium_core::retroachievements::CheckReport),
     Error(String),
 }
 

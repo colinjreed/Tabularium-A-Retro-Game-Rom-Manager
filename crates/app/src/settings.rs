@@ -30,6 +30,8 @@ pub struct Settings {
     /// The handhelds this person has (device ids), listed first wherever a
     /// device is chosen.
     pub my_devices: Vec<String>,
+    /// RetroAchievements web API key (kept like the passwords).
+    pub retroachievements_key: String,
 }
 
 impl Default for Settings {
@@ -48,6 +50,7 @@ impl Default for Settings {
             animations: true,
             boot_screen: true,
             my_devices: vec![],
+            retroachievements_key: String::new(),
         }
     }
 }
@@ -64,8 +67,19 @@ impl Settings {
         if !copy.remember_passwords {
             copy.screenscraper.password.clear();
             copy.screenscraper.dev_password.clear();
+            copy.retroachievements_key.clear();
         }
         eframe::set_value(storage, KEY, &copy);
+    }
+
+    /// The RetroAchievements API key: from Settings, else the
+    /// RETROACHIEVEMENTS_API_KEY environment variable.
+    pub fn ra_key(&self) -> String {
+        let k = self.retroachievements_key.trim();
+        if !k.is_empty() {
+            return k.to_string();
+        }
+        std::env::var("RETROACHIEVEMENTS_API_KEY").unwrap_or_default()
     }
 
     pub fn remember_library(&mut self, path: PathBuf) {

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use tabularium_core::collection::Collection;
 use tabularium_core::compat::{self, Rating, Verdict};
 use tabularium_core::library::{Rom, FINISHED, NOT_PLAYED, PLAYED};
+use tabularium_core::retroachievements as ra;
 use tabularium_core::{human_size, systems};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +82,48 @@ impl RunsFilter {
     }
 }
 
+/// Which games to show by RetroAchievements.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RaFilter {
+    #[default]
+    Any,
+    Yes,
+    OtherVersion,
+    No,
+    NotChecked,
+}
+
+impl RaFilter {
+    const ALL: [RaFilter; 5] = [
+        RaFilter::Any,
+        RaFilter::Yes,
+        RaFilter::OtherVersion,
+        RaFilter::No,
+        RaFilter::NotChecked,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            RaFilter::Any => "Achievements or not",
+            RaFilter::Yes => "Has achievements",
+            RaFilter::OtherVersion => "Another version has",
+            RaFilter::No => "No achievements",
+            RaFilter::NotChecked => "Not checked",
+        }
+    }
+
+    fn accepts(self, e: Option<&ra::Entry>) -> bool {
+        let s = e.map(|e| e.status);
+        match self {
+            RaFilter::Any => true,
+            RaFilter::Yes => s == Some(ra::Status::Yes),
+            RaFilter::OtherVersion => s == Some(ra::Status::OtherVersion),
+            RaFilter::No => s == Some(ra::Status::No),
+            RaFilter::NotChecked => s.is_none() || s == Some(ra::Status::CantCheck),
+        }
+    }
+}
+
 type FilterKey = (
     Option<String>,
     String,
@@ -90,6 +133,7 @@ type FilterKey = (
     PlayedFilter,
     u64,
     Option<(String, RunsFilter)>,
+    RaFilter,
 );
 
 #[derive(Default)]
@@ -106,6 +150,7 @@ pub struct LibraryView {
     pub runs_filter: RunsFilter,
     /// The device "Mark as" rates for.
     pub rate_device: Option<String>,
+    pub achievements: RaFilter,
     anchor: Option<usize>,
     /// The row the keyboard is on (moves with the arrow keys).
     cursor: Option<usize>,
@@ -241,6 +286,16 @@ impl RomApp {
             {
                 self.surprise_me();
             }
+            if !self.view.show_trash && !self.data.ra.is_empty() {
+                let combo = egui::ComboBox::from_id_salt("ra-filter")
+                    .selected_text(self.view.achievements.label())
+                    .show_ui(ui, |ui| {
+                        for f in RaFilter::ALL {
+                            ui.selectable_value(&mut self.view.achievements, f, f.label());
+                        }
+                    });
+                crate::widgets::name_for_screen_readers(&combo.response, "RetroAchievements");
+            }
             if self.view.show_trash && !self.data.trashed.is_empty() {
                 if ui.button("Restore all").clicked() {
                     self.restore_roms(self.data.trashed.clone());
@@ -332,6 +387,7 @@ impl RomApp {
             v.played,
             self.data.version,
             v.runs_on.clone().map(|d| (d, v.runs_filter)),
+            v.achievements,
         );
         if self.view.key.as_ref() == Some(&key) {
             return;
@@ -363,6 +419,7 @@ impl RomApp {
                 let rated = self.data.ratings.get(&r.id).and_then(|m| m.get(d.chip));
                 f.accepts(compat::verdict(d.chip, r, rated))
             })
+            .filter(|(_, r)| key.8.accepts(self.data.ra.get(&r.id)))
             .map(|(i, _)| i)
             .collect();
         self.view.key = Some(key);
@@ -482,6 +539,14 @@ impl RomApp {
                             );
                         }
                         ui.label(label).on_hover_text(r.file_name());
+                        if let Some(e) = self.data.ra.get(&r.id) {
+                            if e.status == ra::Status::Yes {
+                                ui.label("🏆").on_hover_text(format!(
+                                    "{} achievements on RetroAchievements",
+                                    e.achievements
+                                ));
+                            }
+                        }
                     });
                     row.col(|ui| {
                         ui.label(
@@ -989,6 +1054,28 @@ impl RomApp {
             widgets::section(ui, "Runs on");
             self.ratings_list(ui, rom);
             self.rate_editor(ui, &[rom.id]);
+            if let Some(e) = self.data.ra.get(&rom.id).cloned() {
+                widgets::section(ui, "RetroAchievements");
+                let line = match e.status {
+                    ra::Status::Yes => {
+                        format!("🏆 {} achievements, {} points", e.achievements, e.points)
+                    }
+                    ra::Status::OtherVersion => format!(
+                        "Not this version: another version of {} has {} achievements",
+                        e.ra_title.as_deref().unwrap_or("it"),
+                        e.achievements
+                    ),
+                    ra::Status::No => "No achievements for this game yet".to_string(),
+                    ra::Status::CantCheck => format!(
+                        "Couldn't check: {}",
+                        e.note.as_deref().unwrap_or("unknown reason")
+                    ),
+                };
+                ui.add(egui::Label::new(line).wrap());
+                if let Some(u) = e.url() {
+                    ui.hyperlink_to("Open on RetroAchievements", u);
+                }
+            }
             widgets::section(ui, "SD card");
             self.add_to_card_menu(ui, &[rom.id]);
         }

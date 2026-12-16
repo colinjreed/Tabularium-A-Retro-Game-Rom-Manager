@@ -18,6 +18,7 @@ pub mod playhistory;
 pub mod profiles;
 pub mod progress;
 pub mod rename;
+pub mod retroachievements;
 pub mod saves;
 pub mod scrape;
 pub mod scrapers;

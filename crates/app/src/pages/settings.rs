@@ -47,6 +47,8 @@ impl RomApp {
             3 => {
                 self.library_settings(ui);
                 ui.add_space(10.0);
+                self.retroachievements_settings(ui);
+                ui.add_space(10.0);
                 self.name_settings(ui);
             }
             _ => self.about(ui),
@@ -86,6 +88,54 @@ impl RomApp {
                     }
                 }
             });
+        });
+    }
+
+    /// RetroAchievements API key.
+    fn retroachievements_settings(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            section(ui, "RetroAchievements");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("See which of your games earn achievements on");
+                ui.hyperlink_to("RetroAchievements.org", "https://retroachievements.org");
+                ui.label(
+                    "and which would with another version. It needs your free account's web API \
+                     key, found under",
+                );
+                ui.hyperlink_to(
+                    "Settings > Authentication",
+                    tabularium_core::retroachievements::KEY_URL,
+                );
+                ui.label("on the site.");
+            });
+            ui.horizontal(|ui| {
+                let l = ui.label("Web API key");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.retroachievements_key)
+                        .password(true)
+                        .desired_width(260.0),
+                )
+                .labelled_by(l.id);
+                let ready = !self.settings.ra_key().is_empty() && self.lib.is_some();
+                if ui
+                    .add_enabled(ready && !self.busy(), egui::Button::new("Check library"))
+                    .clicked()
+                {
+                    self.start_ra_check(ui.ctx());
+                }
+            });
+            ui.checkbox(
+                &mut self.settings.remember_passwords,
+                "Remember passwords and keys on this computer",
+            );
+            ui.label(
+                RichText::new(
+                    "Game lists are downloaded once a week per system; your files never leave \
+                     this computer. The RETROACHIEVEMENTS_API_KEY environment variable also works.",
+                )
+                .weak()
+                .small(),
+            );
         });
     }
 
@@ -255,6 +305,11 @@ impl RomApp {
                     "thumbnails, game databases and genres",
                 ),
                 ("No-Intro", "https://no-intro.org", "official game names"),
+                (
+                    "RetroAchievements",
+                    "https://retroachievements.org",
+                    "achievement lists, and rcheevos for how games are recognised (MIT)",
+                ),
                 (
                     "Google Fonts",
                     "https://fonts.google.com",

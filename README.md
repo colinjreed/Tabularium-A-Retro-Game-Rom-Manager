@@ -54,7 +54,7 @@ not because anything is wrong.
    `003 sonic.md` becomes `Sonic The Hedgehog (USA, Europe).md`. Not sure?
    Press *Preview* first.
 3. **Tidy up.** One checklist shows what needs attention: names, artwork,
-   genres, BIOS files, duplicates. *Fix all* sorts out most of it in one
+   genres, BIOS files, achievements, duplicates. *Fix all* sorts out most of it in one
    go, then lists the duplicates, betas and other bits you might not want,
    so you decide what goes. Removed games wait in the Trash until you
    empty it.
@@ -113,6 +113,34 @@ get wiped by a firmware update. Tabularium keeps a copy:
 
 A backup goes back to a card with the same firmware; moving saves between
 firmwares isn't supported yet.
+
+## Which games have achievements
+
+[RetroAchievements](https://retroachievements.org) adds achievements to
+classic games, and RetroArch on most handhelds can earn them. But they
+only work with the exact versions the site knows, so a Europe release or
+an odd dump of a game that has achievements can earn nothing. Tabularium
+tells you which of your games work:
+
+* **Add your web API key** (free account, *Settings > Authentication* on
+  the site) under *Settings > Library*, then press *Check* on the
+  RetroAchievements line in *Tidy up*. *Fix all* checks too.
+* **Each game is recognised the way RetroArch does it.** Tabularium works
+  out the same fingerprint the handheld sends (the rules come from
+  rcheevos, RetroAchievements' own library) and looks it up in the site's
+  list for that system. Cartridges, arcade sets, PlayStation 1 and 2, PSP,
+  Sega CD and Saturn discs are covered; Dreamcast, GameCube, PC Engine CD
+  and `.chd` discs aren't yet.
+* **Another version would work.** Games that have achievements, just not
+  for your copy, are listed with a link to the game's page, which names
+  the versions that do.
+* **🏆 in the Library** marks games with achievements, and a filter shows
+  just those. A card can take *Only games with achievements* too.
+
+Game lists are downloaded once a week per system and kept in the library,
+so a second check is quick. Your games never leave your computer.
+
+![The RetroAchievements check in Tidy up, with the games that need another version](docs/screenshots/achievements.png)
 
 ## BIOS files, sorted
 
@@ -250,7 +278,10 @@ tests, the screenshot checks and how releases are made.
 
 Artwork and game data from [ScreenScraper](https://www.screenscraper.fr)
 and [libretro](https://github.com/libretro); official names from
-[No-Intro](https://no-intro.org); built with
+[No-Intro](https://no-intro.org); achievement lists from
+[RetroAchievements](https://retroachievements.org), and how games are
+recognised from its [rcheevos](https://github.com/RetroAchievements/rcheevos)
+library (MIT); built with
 [egui](https://github.com/emilk/egui).
 
 ## License
