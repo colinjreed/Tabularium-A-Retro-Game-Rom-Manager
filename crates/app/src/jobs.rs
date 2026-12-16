@@ -57,6 +57,8 @@ pub enum JobOutput {
     },
     /// RetroAchievements checked.
     Achievements(tabularium_core::retroachievements::CheckReport),
+    /// Disc games made into CHDs.
+    Chd(tabularium_core::chd::ConvertReport),
     Error(String),
 }
 

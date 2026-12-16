@@ -389,6 +389,18 @@ impl RomApp {
                     self.notify_err(msg);
                 }
             }
+            Some(JobOutput::Chd(r)) => {
+                self.reload();
+                if r.converted > 0 && r.failed.is_empty() {
+                    self.clean.open_chd = false;
+                }
+                let msg = format!("{}.", r.summary());
+                if r.failed.is_empty() {
+                    self.notify(msg);
+                } else {
+                    self.notify_err(msg);
+                }
+            }
             Some(JobOutput::Checked { report, missing }) => {
                 self.clean.names_to_fix = Some(report.changes.len());
                 self.clean.missing_files = Some(missing);

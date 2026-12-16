@@ -133,10 +133,8 @@ pub fn hash_file(system: &str, path: &Path) -> HResult<String> {
     if ext == "m3u" {
         return hash_file(system, &first_m3u_entry(path)?);
     }
-    if ext == "chd" {
-        return Err(HashError::Unsupported(
-            ".chd discs can't be checked yet".into(),
-        ));
+    if ext == "chd" && !matches!(alg, Alg::Psx | Alg::Ps2 | Alg::Psp | Alg::SegaCd) {
+        return Err(HashError::Unsupported(".chd files can't be checked".into()));
     }
     match alg {
         Alg::Psx => return psx(path),
@@ -363,9 +361,12 @@ fn first_m3u_entry(path: &Path) -> HResult<PathBuf> {
 
 // ------------------------------------------------------------------ discs
 
+trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
 /// The first track of a disc image, read 2048 bytes of data per sector.
 struct Track {
-    file: File,
+    file: Box<dyn ReadSeek>,
     sector_size: u64,
     header: u64,
     /// Where the track starts in its file.
@@ -388,16 +389,27 @@ impl Track {
         if ext_of(path) == "cue" {
             return Track::open_cue(path);
         }
-        if matches!(
-            ext_of(path).as_str(),
-            "chd" | "cso" | "zso" | "pbp" | "gdi" | "cdi"
-        ) {
+        if ext_of(path) == "chd" {
+            let t = crate::chd::read::first_track(path)
+                .map_err(|e| HashError::Bad(format!("couldn't read the CHD: {e}")))?;
+            let mut track = Track::new(Box::new(t.data), 0, 0, t.pregap as i64);
+            if !track.detect() {
+                (track.sector_size, track.header) = match t.sector_size {
+                    2048 => (2048, 0),
+                    2336 => (2336, 8),
+                    2352 => (2352, 24),
+                    n => return bad(format!("can't read {n}-byte sectors")),
+                };
+            }
+            return Ok(track);
+        }
+        if matches!(ext_of(path).as_str(), "cso" | "zso" | "pbp" | "gdi" | "cdi") {
             return Err(HashError::Unsupported(format!(
                 ".{} discs can't be checked yet",
                 ext_of(path)
             )));
         }
-        let mut t = Track::new(File::open(path)?, 0, 0, 0);
+        let mut t = Track::new(Box::new(File::open(path)?), 0, 0, 0);
         if !t.detect() {
             let size = t.file.seek(SeekFrom::End(0))?;
             (t.sector_size, t.header) = if size % 2352 == 0 {
@@ -413,7 +425,7 @@ impl Track {
         Ok(t)
     }
 
-    fn new(file: File, offset: u64, first_sector: i64, pregap: i64) -> Track {
+    fn new(file: Box<dyn ReadSeek>, offset: u64, first_sector: i64, pregap: i64) -> Track {
         Track {
             file,
             sector_size: 0,
@@ -497,7 +509,7 @@ impl Track {
                     let f = File::open(&bin)
                         .map_err(|e| HashError::Bad(format!("{}: {e}", bin.display())))?;
                     let size = mode_size(&mode);
-                    let mut t = Track::new(f, 0, first, at - first);
+                    let mut t = Track::new(Box::new(f), 0, first, at - first);
                     if !t.detect() {
                         if size.0 == 0 {
                             return bad("couldn't work out the disc's sector size");
@@ -1072,6 +1084,46 @@ mod tests {
             hash_file("nes", &zip_path).unwrap(),
             hash_file("nes", &t.path().join("game.nes")).unwrap()
         );
+    }
+
+    /// A disc made into a CHD has the same fingerprint as before.
+    #[test]
+    fn chd_discs_hash_like_the_originals() {
+        use crate::chd::{write_file, Kind};
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        write_all(d);
+        let cue = |name: &str, file: &str, mode: &str| {
+            std::fs::write(
+                d.join(name),
+                format!("FILE \"{file}\" BINARY\n  TRACK 01 {mode}\n    INDEX 01 00:00:00\n"),
+            )
+            .unwrap();
+        };
+        cue("segacd.cue", "segacd.bin", "MODE1/2352");
+        cue("saturn.cue", "saturn.iso", "MODE1/2048");
+        // A pregap held in the file before the track (INDEX 00).
+        let mut gap = vec![0u8; 2352 * 150];
+        gap.extend(std::fs::read(d.join("psx.bin")).unwrap());
+        std::fs::write(d.join("gap.bin"), gap).unwrap();
+        std::fs::write(
+            d.join("gap.cue"),
+            "FILE \"gap.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n",
+        )
+        .unwrap();
+        for (src, system, kind, want) in [
+            ("psx.cue", "psx", Kind::Cd, "psx.bin"),
+            ("gap.cue", "psx", Kind::Cd, "psx.bin"),
+            ("segacd.cue", "segacd", Kind::Cd, "segacd.bin"),
+            ("saturn.cue", "saturn", Kind::Cd, "saturn.iso"),
+            ("ps2.iso", "ps2", Kind::Dvd, "ps2.iso"),
+            ("psp.iso", "psp", Kind::Dvd, "psp.iso"),
+        ] {
+            let out = d.join(format!("{src}.chd"));
+            write_file(&d.join(src), kind, &out, &crate::progress::Silent).unwrap();
+            let want = EXPECTED.iter().find(|(n, _)| *n == want).unwrap().1;
+            assert_eq!(hash_file(system, &out).unwrap(), want, "{src}");
+        }
     }
 
     #[test]

@@ -37,6 +37,8 @@ jobs:
             echo "::error file=CHANGELOG.md::CHANGELOG.md has no '## $VERSION' section"; exit 1; }
       - name: Lint
         run: cargo clippy --all-targets --locked
+      - name: chdman (the CHD tests compare against it)
+        run: sudo apt-get update -q && sudo apt-get install -y -q mame-tools
       - name: Test
         run: cargo test --all --locked
       - name: Build
