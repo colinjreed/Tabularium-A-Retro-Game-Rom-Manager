@@ -78,9 +78,7 @@ impl RomApp {
                     }
                 }
                 if self.lib.is_some() && ui.button("Close library").clicked() {
-                    self.lib = None;
-                    self.settings.library = None;
-                    self.data = Default::default();
+                    self.close_library();
                 }
                 if let Some(root) = self.library_root() {
                     if ui.button("Open library folder").clicked() {

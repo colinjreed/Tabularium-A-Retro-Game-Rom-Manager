@@ -357,6 +357,27 @@ fn load(path: &Path) -> Element {
         .unwrap_or_else(|| Element::new("gameList"))
 }
 
+/// Read a gamelist.xml to change it. A missing one starts empty, but one
+/// that exists and can't be read is an error, and is left as it is:
+/// writing over it would wipe every other game's descriptions, play counts
+/// and favourites (another scraper's stray `&` is enough to cause this).
+fn load_for_edit(path: &Path) -> std::io::Result<Element> {
+    let data = match std::fs::read(path) {
+        Ok(d) => d,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Element::new("gameList")),
+        Err(e) => return Err(e),
+    };
+    Element::parse(data.as_slice()).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "{} couldn't be read, so it was left as it is ({e})",
+                path.display()
+            ),
+        )
+    })
+}
+
 fn save(path: &Path, root: &Element) -> std::io::Result<()> {
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
@@ -364,13 +385,18 @@ fn save(path: &Path, root: &Element) -> std::io::Result<()> {
     let mut out = vec![];
     root.write_with_config(&mut out, EmitterConfig::new().perform_indent(true))
         .map_err(|e| std::io::Error::other(e.to_string()))?;
-    std::fs::write(path, out)
+    // Write beside it, then swap, so a pulled card never holds half a file.
+    let tmp = path.with_extension("xml.tabularium-tmp");
+    std::fs::write(&tmp, out)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// Write or merge an EmulationStation gamelist.xml. Existing entries and
 /// fields we don't manage (play counts, favourites…) are kept.
 pub fn write_gamelist(path: &Path, entries: &[GamelistEntry]) -> std::io::Result<()> {
-    let mut root = load(path);
+    let mut root = load_for_edit(path)?;
     for e in entries {
         let idx = root.children.iter().position(|n| {
             n.as_element().is_some_and(|g| {
@@ -401,7 +427,7 @@ pub fn remove_from_gamelist(path: &Path, rom_paths: &[String]) -> std::io::Resul
     if !path.exists() {
         return Ok(());
     }
-    let mut root = load(path);
+    let mut root = load_for_edit(path)?;
     root.children.retain(|n| {
         !n.as_element().is_some_and(|g| {
             g.name == "game" && child_text(g, "path").is_some_and(|p| rom_paths.contains(&p))

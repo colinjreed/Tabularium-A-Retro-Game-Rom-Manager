@@ -79,6 +79,15 @@ pub fn import(
     out.ignored = found.skipped.len();
     out.from_cloud = found.from_cloud;
     let total = found.sets.len();
+    // Records are saved in batches, which is much faster. But a move takes
+    // the files out of the source straight away, so when moving, each game
+    // is saved as soon as it's in: a crash then can't leave moved files in
+    // the library with no record of them.
+    let batch = if opts.move_files && !opts.dry_run {
+        1
+    } else {
+        200
+    };
     lib.begin()?;
     for (i, rs) in found.sets.into_iter().enumerate() {
         if rep.cancelled() {
@@ -99,6 +108,10 @@ pub fn import(
                 }
             }
             out.unknown.push(rs);
+            if (i + 1) % batch == 0 {
+                lib.commit()?;
+                lib.begin()?;
+            }
             continue;
         };
         match lib.add(&rs, opts.move_files, opts.dry_run) {
@@ -124,7 +137,7 @@ pub fn import(
                 out.errors.push((rs.main, e.to_string()))
             }
         }
-        if i % 200 == 199 {
+        if (i + 1) % batch == 0 {
             lib.commit()?;
             lib.begin()?;
         }

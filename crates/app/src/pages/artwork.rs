@@ -57,6 +57,14 @@ impl Default for ArtworkPage {
     }
 }
 
+impl ArtworkPage {
+    /// Clear what was found for the previous library, keeping the choices.
+    pub fn forget_library(&mut self) {
+        self.result = None;
+        self.coverage = None;
+    }
+}
+
 impl RomApp {
     /// Settings > Artwork: where artwork comes from and which images to get.
     pub fn artwork_settings(&mut self, ui: &mut Ui) {

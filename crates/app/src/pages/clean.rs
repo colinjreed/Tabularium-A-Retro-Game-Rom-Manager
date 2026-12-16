@@ -50,6 +50,22 @@ pub struct CleanPage {
     bios: Option<(u64, Vec<String>, usize)>,
 }
 
+impl CleanPage {
+    /// Clear every list worked out for the previous library (games to
+    /// trash, rename, merge or forget), keeping the rules and choices.
+    pub fn forget_library(&mut self) {
+        *self = CleanPage {
+            spec: std::mem::take(&mut self.spec),
+            systems: std::mem::take(&mut self.systems),
+            chd_skip: std::mem::take(&mut self.chd_skip),
+            list_name: std::mem::take(&mut self.list_name),
+            list_link: std::mem::take(&mut self.list_link),
+            list_device: self.list_device.take(),
+            ..Default::default()
+        };
+    }
+}
+
 /// What "Fix all" did and what's left for the person to decide.
 pub struct FixAllReport {
     pub done: Vec<String>,
@@ -1526,18 +1542,38 @@ impl RomApp {
                 Err(e) => return JobOutput::Error(e.to_string()),
             };
             let total = results.len();
-            let mut n = 0;
+            let (mut n, mut changed) = (0, 0);
             for (i, r) in results.iter().enumerate() {
                 if rep.cancelled() {
                     break;
                 }
                 rep.progress(i, total, &r.rom.stem);
-                match lib.trash(&r.rom, &r.reason) {
+                // The list was made earlier: a game renamed, moved or
+                // trashed since then is left alone, so nothing acts on an
+                // old path that may now belong to another game.
+                let current = match lib.get(r.rom.id) {
+                    Ok(c)
+                        if c.status == "active"
+                            && c.path == r.rom.path
+                            && c.files == r.rom.files =>
+                    {
+                        c
+                    }
+                    _ => {
+                        changed += 1;
+                        rep.log(format!(
+                            "{}: changed since the list was made, left alone",
+                            r.rom.stem
+                        ));
+                        continue;
+                    }
+                };
+                match lib.trash(&current, &r.reason) {
                     Ok(()) => n += 1,
                     Err(e) => rep.log(format!("{}: {e}", r.rom.stem)),
                 }
             }
-            JobOutput::Trashed(n)
+            JobOutput::Trashed { moved: n, changed }
         }));
     }
 

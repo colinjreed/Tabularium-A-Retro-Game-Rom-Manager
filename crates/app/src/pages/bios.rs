@@ -141,6 +141,12 @@ impl RomApp {
                 "Folder containing BIOS files",
                 "Import",
             ) {
+                if self.busy() {
+                    // Starting here would replace the running job: it would
+                    // carry on unseen, with no Stop button, and its result lost.
+                    self.notify_err("Wait for the current task to finish (or stop it) before importing BIOS files.");
+                    return;
+                }
                 let dest = lib_bios.clone();
                 self.job = Some(Job::spawn("Importing BIOS files", ui.ctx(), move |_| {
                     JobOutput::BiosImport(bios::import_files(&[dir], &dest, false))

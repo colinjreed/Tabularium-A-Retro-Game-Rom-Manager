@@ -18,7 +18,11 @@ pub enum JobOutput {
         dry_run: bool,
     },
     Scrape(ScrapeReport),
-    Trashed(usize),
+    Trashed {
+        moved: usize,
+        /// Games left alone because they changed after the list was made.
+        changed: usize,
+    },
     /// The Trash emptied for good.
     EmptiedTrash(tabularium_core::library::EmptyTrash),
     Export {
