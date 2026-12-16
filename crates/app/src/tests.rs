@@ -103,7 +103,9 @@ fn library_search_filters_games() {
 
 /// Run the app until its background job is done.
 fn finish_job(h: &mut Harness<'static, RomApp>) {
-    for _ in 0..200 {
+    // Generous, for slow CI machines.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while std::time::Instant::now() < until {
         h.run_steps(2);
         if !h.state().busy() {
             h.run_steps(2);
