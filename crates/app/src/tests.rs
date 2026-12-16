@@ -101,6 +101,65 @@ fn library_search_filters_games() {
     assert!(h.query_by_label_contains("Puzzle Quest").is_none());
 }
 
+/// Run the app until its background job is done.
+fn finish_job(h: &mut Harness<'static, RomApp>) {
+    for _ in 0..200 {
+        h.run_steps(2);
+        if !h.state().busy() {
+            h.run_steps(2);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("the job didn't finish");
+}
+
+#[test]
+fn saves_are_backed_up_and_put_back() {
+    let _g = one_at_a_time();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = sample_library(tmp.path());
+    let lib = Library::open(&root).unwrap();
+    let col = tabularium_core::collection::Collection {
+        name: "Mini".into(),
+        profile: "onion".into(),
+        ..Default::default()
+    };
+    col.save(&lib).unwrap();
+    let card = tmp.path().join("card");
+    let srm = card.join("Saves/CurrentProfile/saves/Gambatte/Puzzle Quest (USA).srm");
+    std::fs::create_dir_all(srm.parent().unwrap()).unwrap();
+    std::fs::write(&srm, b"level 9").unwrap();
+
+    let mut h = app_harness(Some(root.clone()), ThemeId::Standard);
+    h.run();
+    h.get_all_by_role_and_label(Role::Button, "SD cards")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.get_by_label_contains("Mini").click();
+    h.run();
+    h.get_by_label("Copy to card").click();
+    h.state_mut().cards.dest = Some(card.clone());
+    h.run();
+    h.get_by_label("Back up saves now").click();
+    finish_job(&mut h);
+    assert_eq!(tabularium_core::saves::list(&root, "Mini").len(), 1);
+
+    std::fs::write(&srm, b"oops").unwrap();
+    h.get_by_label_contains("Save backups (1)").click();
+    h.run();
+    h.get_by_label("Restore…").click();
+    h.run();
+    h.get_by_label("Put these saves back on the card?");
+    h.get_by_label("Restore").click();
+    finish_job(&mut h);
+    assert_eq!(std::fs::read(&srm).unwrap(), b"level 9");
+    // The overwritten save was kept too.
+    assert_eq!(tabularium_core::saves::list(&root, "Mini").len(), 2);
+}
+
 /// Screenshots of each theme's library page, compared with the saved ones.
 /// Run `UPDATE_SNAPSHOTS=1 cargo test -p tabularium --features snapshots`
 /// to accept a change on purpose.

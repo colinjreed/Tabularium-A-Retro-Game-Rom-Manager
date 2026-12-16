@@ -18,6 +18,7 @@ pub mod playhistory;
 pub mod profiles;
 pub mod progress;
 pub mod rename;
+pub mod saves;
 pub mod scrape;
 pub mod scrapers;
 pub mod systems;
@@ -37,6 +38,22 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// "2025-01-02" (UTC) from Unix seconds.
+pub fn utc_date(t: f64) -> String {
+    let days = (t / 86400.0).floor() as i64;
+    // Civil from days (Howard Hinnant).
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
 
 /// "1.5 GB"-style sizes.
 pub fn human_size(n: u64) -> String {

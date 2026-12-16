@@ -81,13 +81,38 @@ Tell Tabularium which handheld a card is for and it handles the fiddly bits:
   games, the game lists your firmware reads, and the BIOS files your
   systems need.
 * **Quick updates.** Copying again only sends what changed, and clearing
-  out old games never touches your saves. A progress bar shows how much is
+  out old games never touches your saves.
+* **Saves backed up.** Before each copy, the card's saves and save states
+  are copied into your library, so a lost or broken card doesn't take your
+  progress with it. A progress bar shows how much is
   copied and about how long is left.
 * **Or a server.** Pick *RomM* as the firmware and a "card" becomes a
   ready-made [RomM](https://github.com/rommapp/romm) library on your NAS,
   with RomM's folder names and one folder per multi-disc game.
 
 ![Setting up an SD card](docs/screenshots/sd-card.png)
+
+## Saves, kept safe
+
+Your progress only lives on the card, and cards get lost, wear out or
+get wiped by a firmware update. Tabularium keeps a copy:
+
+* **Every time you copy to a card,** its saves and save states are
+  copied into the library first, under `saves/<card name>/`. A new backup
+  is only made when something changed, and the last 10 are kept.
+* **Back up any time** with *Back up saves now* on the card's *Copy to
+  card* tab, even without copying games.
+* **Put saves back** by picking a backup and pressing *Restore*. Whatever
+  is on the card is backed up first, so you can undo it, and saves for
+  other games are left alone.
+* **Knows where each firmware keeps them:** `Saves/` on Onion OS and
+  NextUI, `MUOS/save/` on muOS, `saves/` on Knulli and Batocera (a
+  Batocera PC's `\\BATOCERA\share` works too), next to the games on ArkOS,
+  ROCKNIX and AmberELEC, and RetroArch's folders on ES-DE cards.
+  Standalone Android emulators keep saves elsewhere and aren't covered.
+
+A backup goes back to a card with the same firmware; moving saves between
+firmwares isn't supported yet.
 
 ## BIOS files, sorted
 
@@ -211,6 +236,7 @@ ROM Library/
   trash/             removed games, until you empty it
   unsorted/          files Tabularium couldn't place
   collections/       your SD card setups
+  saves/             save backups from each card
   library.db         the index
 ```
 

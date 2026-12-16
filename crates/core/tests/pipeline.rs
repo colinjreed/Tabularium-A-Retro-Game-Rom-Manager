@@ -481,6 +481,47 @@ fn card_copies_report_bytes_for_time_remaining() -> Result<()> {
 }
 
 #[test]
+fn copying_to_a_card_backs_up_its_saves_first() -> Result<()> {
+    let (t, lib, src) = setup();
+    let col = collection(&lib, src, "onion")?;
+    let card = t.path().join("card");
+    let first = collection::export(&lib, &col, &card, &force(), &Silent)?;
+    assert!(
+        first.saves.is_none(),
+        "no card folder yet, so nothing to back up"
+    );
+
+    write(
+        &card.join("Saves/CurrentProfile/saves/Gambatte/Tetris (World) (Rev 1).srm"),
+        b"high score",
+    );
+    let rep = collection::export(&lib, &col, &card, &force(), &Silent)?;
+    let saves = rep.saves.expect("backed up");
+    assert!(
+        rep.warnings.iter().all(|w| !w.contains("saves")),
+        "{:?}",
+        rep.warnings
+    );
+    assert_eq!(saves.found, 1);
+    let backups = tabularium_core::saves::list(&lib.root, &col.name);
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].id, saves.created.unwrap());
+
+    // Turned off, or only previewing: no backup.
+    let mut opts = force();
+    opts.backup_saves = false;
+    assert!(collection::export(&lib, &col, &card, &opts, &Silent)?
+        .saves
+        .is_none());
+    opts.backup_saves = true;
+    opts.dry_run = true;
+    assert!(collection::export(&lib, &col, &card, &opts, &Silent)?
+        .saves
+        .is_none());
+    Ok(())
+}
+
+#[test]
 fn export_romm_library() -> Result<()> {
     let (t, lib, src) = setup();
     let col = collection(&lib, src, "romm")?;

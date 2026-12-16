@@ -266,7 +266,22 @@ impl RomApp {
                 if report.history.as_ref().is_some_and(|h| h.updated > 0) {
                     self.reload();
                 }
-                self.cards.export_result = Some((report, dest, dry_run));
+                if report.saves.as_ref().is_some_and(|s| s.created.is_some()) {
+                    self.cards.backups = None;
+                }
+                self.cards.export_result = Some((*report, dest, dry_run));
+            }
+            Some(JobOutput::SavesBackedUp(r)) => {
+                self.cards.backups = None;
+                self.notify(r.summary());
+            }
+            Some(JobOutput::SavesRestored(r)) => {
+                self.cards.backups = None;
+                self.notify(format!(
+                    "Put {} save file(s) back on the card ({} were already the same). \
+                     What was on the card before is kept in its backups.",
+                    r.restored, r.unchanged
+                ));
             }
             Some(JobOutput::History(h)) => {
                 self.reload();
