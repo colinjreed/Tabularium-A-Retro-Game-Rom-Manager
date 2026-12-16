@@ -1373,6 +1373,67 @@ impl Library {
         Ok(())
     }
 
+    /// Point a game at a new main file (a CHD made from its disc, say) that
+    /// replaces all its files. The old files go to the Trash as an entry of
+    /// their own, which is returned. Tags, play state, artwork and ratings
+    /// stay with the game.
+    pub fn switch_to_file(&self, rom: &Rom, new_main: &Path, reason: &str) -> Result<i64> {
+        let new_rel = rel(&self.root, new_main);
+        let size = path_size(new_main) as i64;
+        let files_json = serde_json::to_string(&rom.files).unwrap_or_default();
+        let cols: Vec<String> = self
+            .db
+            .prepare("SELECT name FROM pragma_table_info('roms') WHERE name != 'id'")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let select: Vec<String> = cols
+            .iter()
+            .map(|c| match c.as_str() {
+                "path" => "?2".to_string(),
+                "files" => "?3".to_string(),
+                "total_size" => "?4".to_string(),
+                "status" => "'active'".to_string(),
+                "status_reason" => "NULL".to_string(),
+                other => other.to_string(),
+            })
+            .collect();
+        self.db.execute(
+            "UPDATE roms SET path = ?1, files = ?2, total_size = ?3 WHERE id = ?4",
+            params![
+                new_rel,
+                serde_json::to_string(&[&new_rel]).unwrap_or_default(),
+                size,
+                rom.id
+            ],
+        )?;
+        let undo = || {
+            let _ = self.db.execute(
+                "UPDATE roms SET path = ?1, files = ?2, total_size = ?3 WHERE id = ?4",
+                params![rom.path, files_json, rom.total_size as i64, rom.id],
+            );
+        };
+        let copied = self.db.execute(
+            &format!(
+                "INSERT INTO roms ({}) SELECT {} FROM roms WHERE id = ?1",
+                cols.join(", "),
+                select.join(", ")
+            ),
+            params![rom.id, rom.path, files_json, rom.total_size as i64],
+        );
+        if let Err(e) = copied {
+            undo();
+            return Err(e.into());
+        }
+        let old_id = self.db.last_insert_rowid();
+        let old = self.get(old_id)?;
+        if let Err(e) = self.trash(&old, reason) {
+            let _ = self.db.execute("DELETE FROM roms WHERE id = ?1", [old_id]);
+            undo();
+            return Err(e);
+        }
+        Ok(old_id)
+    }
+
     pub fn begin(&self) -> Result<()> {
         self.db.execute_batch("BEGIN")?;
         Ok(())

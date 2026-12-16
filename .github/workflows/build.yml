@@ -37,6 +37,10 @@ jobs:
             echo "::error file=CHANGELOG.md::CHANGELOG.md has no '## $VERSION' section"; exit 1; }
       - name: Lint
         run: cargo clippy --all-targets --locked
+      - name: chdman (the CHD tests compare against it)
+        # A third-party repo on the runner failing to update (as Microsoft's
+        # did) shouldn't stop the Ubuntu packages from installing.
+        run: (sudo apt-get update -q || true) && sudo apt-get install -y -q mame-tools
       - name: Test
         run: cargo test --all --locked
       - name: Build
@@ -88,7 +92,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Software renderer
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers
+        run: (sudo apt-get update -q || true) && sudo apt-get install -y -q mesa-vulkan-drivers
       - name: Snapshot tests
         run: cargo test -p tabularium --features snapshots --locked
       - name: Upload differences

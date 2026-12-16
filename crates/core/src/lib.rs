@@ -2,6 +2,7 @@
 //! and junk, scrape artwork, check BIOS files and export SD card collections.
 
 pub mod bios;
+pub mod chd;
 pub mod collection;
 pub mod compat;
 pub mod dats;

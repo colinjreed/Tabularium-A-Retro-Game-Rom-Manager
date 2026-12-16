@@ -103,7 +103,9 @@ fn library_search_filters_games() {
 
 /// Run the app until its background job is done.
 fn finish_job(h: &mut Harness<'static, RomApp>) {
-    for _ in 0..200 {
+    // Generous, for slow CI machines.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while std::time::Instant::now() < until {
         h.run_steps(2);
         if !h.state().busy() {
             h.run_steps(2);
@@ -228,6 +230,57 @@ fn retroachievements_are_checked_and_shown() {
     h.get_by_label_contains("Puzzle Quest").click();
     h.run();
     h.get_by_label_contains("12 achievements, 90 points");
+}
+
+#[test]
+fn disc_games_are_compressed_to_chd() {
+    let _g = one_at_a_time();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = sample_library(tmp.path());
+    // A PlayStation disc: a .cue and its .bin.
+    let src = tmp.path().join("discs").join("psx");
+    std::fs::create_dir_all(&src).unwrap();
+    let bin: Vec<u8> = (0..2352u32 * 300).map(|i| (i % 251) as u8).collect();
+    std::fs::write(src.join("Moon Base (USA).bin"), &bin).unwrap();
+    std::fs::write(
+        src.join("Moon Base (USA).cue"),
+        "FILE \"Moon Base (USA).bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n",
+    )
+    .unwrap();
+    let lib = Library::open(&root).unwrap();
+    let opts = ImportOptions {
+        fetch: Some(Arc::new(|_: &str| Ok(None))),
+        ..Default::default()
+    };
+    import(&lib, &[tmp.path().join("discs")], &opts, &Silent).unwrap();
+    drop(lib);
+
+    let mut h = app_harness(Some(root.clone()), ThemeId::Standard);
+    h.run();
+    h.get_all_by_role_and_label(Role::Button, "Tidy up")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.get_by_label_contains("1 disc game(s) take");
+    h.get_by_label("Compress…").click();
+    h.run();
+    h.get_by_label_contains("PlayStation · 1 game(s)");
+    h.get_by_label_contains("Compress 1 game(s)").click();
+    finish_job(&mut h);
+    h.get_by_label("Every disc game is a compressed CHD");
+    let game = h
+        .state()
+        .data
+        .roms
+        .iter()
+        .find(|r| r.system == "psx")
+        .unwrap()
+        .clone();
+    assert!(game.path.ends_with("Moon Base (USA).chd"), "{}", game.path);
+    assert!(root.join(&game.path).is_file());
+    // The originals are in the Trash.
+    assert_eq!(h.state().data.trashed.len(), 1);
 }
 
 /// Screenshots of each theme's library page, compared with the saved ones.

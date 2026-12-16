@@ -54,7 +54,7 @@ not because anything is wrong.
    `003 sonic.md` becomes `Sonic The Hedgehog (USA, Europe).md`. Not sure?
    Press *Preview* first.
 3. **Tidy up.** One checklist shows what needs attention: names, artwork,
-   genres, BIOS files, achievements, duplicates. *Fix all* sorts out most of it in one
+   genres, BIOS files, achievements, disc images, duplicates. *Fix all* sorts out most of it in one
    go, then lists the duplicates, betas and other bits you might not want,
    so you decide what goes. Removed games wait in the Trash until you
    empty it.
@@ -129,8 +129,8 @@ tells you which of your games work:
   out the same fingerprint the handheld sends (the rules come from
   rcheevos, RetroAchievements' own library) and looks it up in the site's
   list for that system. Cartridges, arcade sets, PlayStation 1 and 2, PSP,
-  Sega CD and Saturn discs are covered; Dreamcast, GameCube, PC Engine CD
-  and `.chd` discs aren't yet.
+  Sega CD and Saturn discs are covered, `.chd` files included; Dreamcast,
+  GameCube and PC Engine CD aren't yet.
 * **Another version would work.** Games that have achievements, just not
   for your copy, are listed with a link to the game's page, which names
   the versions that do.
@@ -141,6 +141,27 @@ Game lists are downloaded once a week per system and kept in the library,
 so a second check is quick. Your games never leave your computer.
 
 ![The RetroAchievements check in Tidy up, with the games that need another version](docs/screenshots/achievements.png)
+
+## Smaller disc games
+
+Disc games are big, and a `.cue` with a pile of `.bin` tracks is fiddly
+to copy. CHD is a compressed disc format that RetroArch, DuckStation,
+Flycast, PCSX2 and most handheld firmware play directly. Tabularium can
+convert your discs to it:
+
+* **One file per disc**, often a third to half smaller. Nothing is lost:
+  the CHD holds every byte of the original disc.
+* **Press *Compress…*** on the *Disc images* line in *Tidy up*, choose the
+  systems, and go. PlayStation 1 and 2, Sega CD, Saturn, Dreamcast,
+  PC Engine CD, PC-FX, Neo Geo CD, 3DO, CD-i and Amiga CD discs
+  (`.cue`, `.gdi`, and PS2 `.iso`) are converted.
+* **Checked before anything moves.** Each new CHD is read back and
+  compared with the original before the game switches over, and the
+  original files wait in the Trash until you empty it.
+* **Nothing extra to install.** The CHDs are made inside Tabularium and
+  are the same as MAME's `chdman` would make (the tests compare them).
+
+![Compress disc games: the systems to convert and how much space they take](docs/screenshots/compress-discs.png)
 
 ## BIOS files, sorted
 
@@ -281,7 +302,9 @@ and [libretro](https://github.com/libretro); official names from
 [No-Intro](https://no-intro.org); achievement lists from
 [RetroAchievements](https://retroachievements.org), and how games are
 recognised from its [rcheevos](https://github.com/RetroAchievements/rcheevos)
-library (MIT); built with
+library (MIT); disc layouts for CHDs from
+[MAME](https://www.mamedev.org)'s `chdman` (BSD-3-Clause), written with the
+[chd](https://github.com/SnowflakePowered/chd-rs) crate; built with
 [egui](https://github.com/emilk/egui).
 
 ## License

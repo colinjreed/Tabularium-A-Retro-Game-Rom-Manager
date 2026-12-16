@@ -22,6 +22,15 @@
   page. The Library shows a 🏆 and can filter by it, and a card can take
   only games with achievements. *Fix all* runs the check too.
 
+- **Compress disc games to CHD.** The new *Disc images* line in Tidy
+  up converts `.cue`/`.bin`, `.gdi` and PlayStation 2 `.iso` discs to
+  single, smaller `.chd` files, system by system. Each CHD is read back
+  and checked before the game switches over, and the original files go
+  to the Trash. No extra tools needed: the CHDs are made in Tabularium
+  and match what MAME's `chdman` makes.
+- RetroAchievements now checks `.chd` discs too (PlayStation 1 and 2,
+  PSP, Sega CD and Saturn).
+
 ### Behind the scenes
 - Updated the web-request and folder-scanning libraries to their latest
   versions.

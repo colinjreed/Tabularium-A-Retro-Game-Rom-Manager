@@ -42,6 +42,10 @@ pub struct CleanPage {
     pub open_rules: bool,
     /// The RetroAchievements "other versions" list is showing.
     pub open_ra: bool,
+    /// The "compress disc games" list is showing.
+    pub open_chd: bool,
+    /// Systems left out of the CHD conversion.
+    pub chd_skip: std::collections::BTreeSet<String>,
     /// BIOS summary, cached per library reload: (required missing, optional missing).
     bios: Option<(u64, Vec<String>, usize)>,
 }
@@ -77,6 +81,7 @@ enum Act {
     RaCheck,
     RaKey,
     RaOthers,
+    Chd,
 }
 
 impl RomApp {
@@ -89,6 +94,7 @@ impl RomApp {
             || self.artwork.result.is_some()
             || self.artwork.show_coverage
             || c.open_ra
+            || c.open_chd
             || c.lost.as_ref().is_some_and(|l| !l.missing.is_empty());
         if has_review {
             egui::Panel::right("clean-results")
@@ -358,6 +364,44 @@ impl RomApp {
             detail,
             b,
         ));
+        // Disc images that could be CHDs.
+        let discs: Vec<&Rom> = self
+            .data
+            .roms
+            .iter()
+            .filter(|r| tabularium_core::chd::supported(&r.system))
+            .collect();
+        if !discs.is_empty() {
+            let (n, bytes) = discs
+                .iter()
+                .filter(|r| tabularium_core::chd::kind_for(r).is_some())
+                .fold((0, 0u64), |(n, b), r| (n + 1, b + r.total_size));
+            rows.push(if n == 0 {
+                (
+                    Some(true),
+                    "Disc images",
+                    "Every disc game is a compressed CHD".to_string(),
+                    vec![],
+                )
+            } else {
+                (
+                    None,
+                    "Disc images",
+                    format!(
+                        "{n} disc game(s) take {} and could be compressed",
+                        human_size(bytes)
+                    ),
+                    vec![(
+                        if self.clean.open_chd {
+                            "Hide"
+                        } else {
+                            "Compress…"
+                        },
+                        Act::Chd,
+                    )],
+                )
+            });
+        }
         // Duplicates and unwanted versions.
         let detail = match &self.clean.results {
             Some(r) if r.is_empty() => "Nothing to clear out with these rules".to_string(),
@@ -497,6 +541,7 @@ impl RomApp {
                 ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("settings-tab"), 3u8));
             }
             Some(Act::RaOthers) => self.clean.open_ra = !self.clean.open_ra,
+            Some(Act::Chd) => self.clean.open_chd = !self.clean.open_chd,
             Some(Act::Discs) => {
                 self.clean.results = None;
                 self.start_disc_recheck(&ctx);
@@ -578,6 +623,108 @@ impl RomApp {
             ui.add_space(4.0);
         }
         ui.add_space(8.0);
+    }
+
+    /// The disc games that could become CHDs, by system, and Compress.
+    fn chd_list(&mut self, ui: &mut Ui) {
+        let mut by_system: std::collections::BTreeMap<String, (usize, u64)> = Default::default();
+        for r in &self.data.roms {
+            if tabularium_core::chd::kind_for(r).is_some() {
+                let e = by_system.entry(r.system.clone()).or_default();
+                e.0 += 1;
+                e.1 += r.total_size;
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Compress disc games")
+                    .strong()
+                    .size(crate::themes::fs(15.0)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Close").clicked() {
+                    self.clean.open_chd = false;
+                }
+            });
+        });
+        ui.label(
+            RichText::new(
+                "Each disc's .cue/.bin, .gdi or .iso files become one .chd file, \
+                 often a third to half smaller. Nothing is lost: emulators play it just the \
+                 same, and the original files go to the Trash until you empty it.",
+            )
+            .weak(),
+        );
+        ui.separator();
+        if by_system.is_empty() {
+            ui.label(RichText::new("Every disc game is already a CHD.").weak());
+            return;
+        }
+        let (mut n, mut bytes) = (0, 0u64);
+        for (sys, (count, size)) in &by_system {
+            let mut on = !self.clean.chd_skip.contains(sys);
+            let label = format!(
+                "{} · {count} game(s) · {}",
+                systems::name_of(sys),
+                human_size(*size)
+            );
+            if ui.checkbox(&mut on, label).changed() {
+                if on {
+                    self.clean.chd_skip.remove(sys);
+                } else {
+                    self.clean.chd_skip.insert(sys.clone());
+                }
+            }
+            if on {
+                n += count;
+                bytes += size;
+            }
+        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "Check that your devices' emulators play CHDs first: RetroArch, \
+                 DuckStation, Flycast, PCSX2 and most handheld firmware do.",
+            )
+            .weak(),
+        );
+        ui.add_space(6.0);
+        let go = ui.add_enabled(
+            n > 0 && !self.busy(),
+            egui::Button::new(format!("Compress {n} game(s) · {}", human_size(bytes))),
+        );
+        if go.clicked() {
+            let ctx = ui.ctx().clone();
+            self.start_chd(&ctx);
+        }
+        ui.add_space(8.0);
+    }
+
+    /// Make the chosen disc games into CHDs.
+    fn start_chd(&mut self, ctx: &egui::Context) {
+        let Some(root) = self.library_root() else {
+            return;
+        };
+        let roms: Vec<Rom> = self
+            .data
+            .roms
+            .iter()
+            .filter(|r| {
+                tabularium_core::chd::kind_for(r).is_some()
+                    && !self.clean.chd_skip.contains(&r.system)
+            })
+            .cloned()
+            .collect();
+        self.job = Some(Job::spawn(
+            "Compressing disc games",
+            ctx,
+            move |rep| match Library::open(&root)
+                .and_then(|lib| tabularium_core::chd::convert_all(&lib, &roms, rep))
+            {
+                Ok(r) => JobOutput::Chd(r),
+                Err(e) => JobOutput::Error(e.to_string()),
+            },
+        ));
     }
 
     /// Check library: names to fix (no changes made) and missing files.
@@ -747,6 +894,10 @@ impl RomApp {
         self.fix_summary(ui);
         if self.clean.open_ra {
             self.ra_other_versions(ui);
+            return;
+        }
+        if self.clean.open_chd {
+            self.chd_list(ui);
             return;
         }
         self.art_result(ui);
