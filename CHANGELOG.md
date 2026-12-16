@@ -24,6 +24,11 @@
   and keeps just one of them. Compatibility lists no longer match those
   games to each other either.
 
+### Behind the scenes
+- The Mac version is now built on one of GitHub's Intel Macs, which are
+  easier to get than its Apple Silicon ones. It's still a universal app
+  for both kinds of Mac.
+
 ## 0.3.4
 
 ### Added
