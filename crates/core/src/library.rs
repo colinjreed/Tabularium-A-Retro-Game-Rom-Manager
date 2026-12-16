@@ -344,6 +344,7 @@ impl Library {
                 updated REAL NOT NULL
             );",
         )?;
+        db.execute_batch(crate::retroachievements::SCHEMA)?;
         for d in SUBDIRS {
             let _ = fs::create_dir_all(root.join(d));
         }

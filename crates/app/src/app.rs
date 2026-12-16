@@ -63,6 +63,8 @@ pub struct LibData {
     pub ratings: HashMap<i64, HashMap<String, tabularium_core::compat::Rated>>,
     /// Community compatibility lists added to the library.
     pub compat_lists: Vec<tabularium_core::compat::List>,
+    /// RetroAchievements results from the last check, by game.
+    pub ra: HashMap<i64, tabularium_core::retroachievements::Entry>,
     /// Bumped on every reload so cached views refresh.
     pub version: u64,
 }
@@ -189,6 +191,7 @@ impl RomApp {
                 cards: tabularium_core::collection::list(lib),
                 ratings: tabularium_core::compat::all_ratings(lib)?,
                 compat_lists: tabularium_core::compat::lists(lib)?,
+                ra: tabularium_core::retroachievements::entries(lib)?,
                 version: 0,
             })
         })();
@@ -367,6 +370,24 @@ impl RomApp {
                     msg += &format!(" {} problem(s): {e}", report.errors.len());
                 }
                 self.notify(msg);
+            }
+            Some(JobOutput::Achievements(r)) => {
+                self.reload();
+                self.clean.open_ra = r.other_version > 0;
+                let mut msg = format!("{}.", r.summary());
+                if r.other_version > 0 {
+                    msg += " The other versions are listed on the right.";
+                }
+                if let Some((sys, why)) = r.failed_systems.iter().next() {
+                    msg += &format!(" {}: {why}", tabularium_core::systems::name_of(sys));
+                } else if let Some(w) = r.warnings.first() {
+                    msg += &format!(" {w}");
+                }
+                if r.failed_systems.is_empty() {
+                    self.notify(msg);
+                } else {
+                    self.notify_err(msg);
+                }
             }
             Some(JobOutput::Checked { report, missing }) => {
                 self.clean.names_to_fix = Some(report.changes.len());

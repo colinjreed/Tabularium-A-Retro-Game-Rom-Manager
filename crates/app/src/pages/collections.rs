@@ -575,6 +575,19 @@ impl RomApp {
                         &self.data.genres,
                         &self.data.tags,
                     );
+                    section(ui, "RetroAchievements");
+                    changed |= ui
+                        .checkbox(&mut col.only_achievements, "Only games with achievements")
+                        .changed();
+                    if col.only_achievements && self.data.ra.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "Nothing's been checked yet: add your API key in Settings, then \
+                                 check the library from Tidy up.",
+                            )
+                            .weak(),
+                        );
+                    }
                     section(ui, "Random pick");
                     let mut random = col.random_count.is_some();
                     ui.horizontal(|ui| {

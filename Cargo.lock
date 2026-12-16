@@ -4169,6 +4169,7 @@ dependencies = [
  "egui_extras",
  "egui_kittest",
  "image",
+ "md-5",
  "open",
  "rfd",
  "serde",

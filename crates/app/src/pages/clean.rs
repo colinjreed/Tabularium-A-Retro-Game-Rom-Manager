@@ -4,7 +4,7 @@ use crate::widgets::{self, card, filter_editor, page_title, section, systems_pic
 use egui::{RichText, Ui};
 use std::collections::BTreeMap;
 use tabularium_core::filters::{self, FilterSpec, Rejected};
-use tabularium_core::library::Library;
+use tabularium_core::library::{Library, Rom};
 use tabularium_core::rename::{Conflict, Resolution};
 use tabularium_core::{human_size, systems};
 
@@ -40,6 +40,8 @@ pub struct CleanPage {
     /// Which row's details are open below the checklist.
     pub open_lists: bool,
     pub open_rules: bool,
+    /// The RetroAchievements "other versions" list is showing.
+    pub open_ra: bool,
     /// BIOS summary, cached per library reload: (required missing, optional missing).
     bios: Option<(u64, Vec<String>, usize)>,
 }
@@ -72,6 +74,9 @@ enum Act {
     EmptyTrash,
     Repair,
     Discs,
+    RaCheck,
+    RaKey,
+    RaOthers,
 }
 
 impl RomApp {
@@ -83,6 +88,7 @@ impl RomApp {
             || c.results.as_ref().is_some_and(|r| !r.is_empty())
             || self.artwork.result.is_some()
             || self.artwork.show_coverage
+            || c.open_ra
             || c.lost.as_ref().is_some_and(|l| !l.missing.is_empty());
         if has_review {
             egui::Panel::right("clean-results")
@@ -116,7 +122,7 @@ impl RomApp {
                         .add_enabled(idle, egui::Button::new("Fix all"))
                         .on_hover_text(
                             "Give games their official names, find ScummVM IDs, genres and artwork, \
-                             and update compatibility ratings. Then shows what changed, and anything \
+                             update compatibility ratings and check RetroAchievements. Then shows what changed, and anything \
                              that needs your OK (nothing goes to the trash without it).",
                         )
                         .clicked()
@@ -285,6 +291,73 @@ impl RomApp {
             ),
             b,
         ));
+        // RetroAchievements.
+        let key = !self.settings.ra_key().is_empty();
+        let checkable = self
+            .data
+            .roms
+            .iter()
+            .filter(|r| tabularium_core::retroachievements::checkable(&r.system))
+            .count();
+        let (mut yes, mut other, mut checked) = (0, 0, 0);
+        for r in &self.data.roms {
+            if let Some(e) = self.data.ra.get(&r.id) {
+                checked += 1;
+                match e.status {
+                    tabularium_core::retroachievements::Status::Yes => yes += 1,
+                    tabularium_core::retroachievements::Status::OtherVersion => other += 1,
+                    _ => {}
+                }
+            }
+        }
+        let unchecked = checkable.saturating_sub(
+            self.data
+                .roms
+                .iter()
+                .filter(|r| {
+                    tabularium_core::retroachievements::checkable(&r.system)
+                        && self.data.ra.contains_key(&r.id)
+                })
+                .count(),
+        );
+        let (detail, b) = if !key {
+            (
+                "Add your RetroAchievements API key to see which games earn achievements"
+                    .to_string(),
+                vec![("Add key…", Act::RaKey)],
+            )
+        } else if checked == 0 {
+            (
+                format!("{checkable} game(s) can be checked"),
+                vec![("Check", Act::RaCheck)],
+            )
+        } else {
+            let mut d = format!("{yes} game(s) have achievements");
+            if other > 0 {
+                d += &format!(" · {other} could with another version");
+            }
+            if unchecked > 0 {
+                d += &format!(" · {unchecked} not checked yet");
+            }
+            let mut b = vec![("Check", Act::RaCheck)];
+            if other > 0 {
+                b.push((
+                    if self.clean.open_ra {
+                        "Hide versions"
+                    } else {
+                        "Other versions"
+                    },
+                    Act::RaOthers,
+                ));
+            }
+            (d, b)
+        };
+        rows.push((
+            (key && checked > 0).then_some(unchecked == 0),
+            "RetroAchievements",
+            detail,
+            b,
+        ));
         // Duplicates and unwanted versions.
         let detail = match &self.clean.results {
             Some(r) if r.is_empty() => "Nothing to clear out with these rules".to_string(),
@@ -418,12 +491,93 @@ impl RomApp {
             Some(Act::Rules) => self.clean.open_rules = !self.clean.open_rules,
             Some(Act::EmptyTrash) => self.clean.confirm_empty_trash = true,
             Some(Act::Repair) => self.start_find_lost(&ctx),
+            Some(Act::RaCheck) => self.start_ra_check(&ctx),
+            Some(Act::RaKey) => {
+                self.page = crate::app::Page::Settings;
+                ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("settings-tab"), 3u8));
+            }
+            Some(Act::RaOthers) => self.clean.open_ra = !self.clean.open_ra,
             Some(Act::Discs) => {
                 self.clean.results = None;
                 self.start_disc_recheck(&ctx);
             }
             None => {}
         }
+    }
+
+    /// Fingerprint the library and look the games up on RetroAchievements.
+    pub(crate) fn start_ra_check(&mut self, ctx: &egui::Context) {
+        let Some(root) = self.library_root() else {
+            return;
+        };
+        let key = self.settings.ra_key();
+        self.job = Some(Job::spawn("Checking RetroAchievements", ctx, move |rep| {
+            let fetch = tabularium_core::http::default_fetcher();
+            match Library::open(&root).and_then(|lib| {
+                tabularium_core::retroachievements::check_library(&lib, &fetch, &key, &[], rep)
+            }) {
+                Ok(r) => JobOutput::Achievements(r),
+                Err(e) => JobOutput::Error(e.to_string()),
+            }
+        }));
+    }
+
+    /// Games that would earn achievements in another version.
+    fn ra_other_versions(&mut self, ui: &mut Ui) {
+        use tabularium_core::retroachievements::Status;
+        let others: Vec<(Rom, tabularium_core::retroachievements::Entry)> = self
+            .data
+            .roms
+            .iter()
+            .filter_map(|r| {
+                let e = self.data.ra.get(&r.id)?;
+                (e.status == Status::OtherVersion).then(|| (r.clone(), e.clone()))
+            })
+            .collect();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{} game(s) need another version", others.len()))
+                    .strong()
+                    .size(crate::themes::fs(15.0)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Close").clicked() {
+                    self.clean.open_ra = false;
+                }
+            });
+        });
+        ui.label(
+            RichText::new(
+                "RetroAchievements has achievements for these games, but not for the version you have (a different region, revision or dump). The game's page lists the versions that work.",
+            )
+            .weak(),
+        );
+        ui.separator();
+        for (r, e) in others.iter().take(3000) {
+            ui.add(egui::Label::new(r.display_name()).truncate())
+                .on_hover_text(format!(
+                    "{}\n{}",
+                    r.file_name(),
+                    systems::name_of(&r.system)
+                ));
+            ui.horizontal(|ui| {
+                let what = format!(
+                    "{} · {} achievements",
+                    e.ra_title.as_deref().unwrap_or("?"),
+                    e.achievements
+                );
+                match e.url() {
+                    Some(u) => {
+                        ui.hyperlink_to(RichText::new(what).small(), u);
+                    }
+                    None => {
+                        ui.label(RichText::new(what).weak().small());
+                    }
+                }
+            });
+            ui.add_space(4.0);
+        }
+        ui.add_space(8.0);
     }
 
     /// Check library: names to fix (no changes made) and missing files.
@@ -465,6 +619,7 @@ impl RomApp {
         let spec = self.clean.spec.clone();
         let only = self.clean.systems.clone();
         let lists = !self.data.compat_lists.is_empty();
+        let ra_key = self.settings.ra_key();
         self.artwork.result = None;
         self.job = Some(Job::spawn("Fixing the library", ctx, move |rep| {
             let lib = match Library::open(&root) {
@@ -528,6 +683,21 @@ impl RomApp {
                     Err(e) => r.errors.push(format!("Compatibility: {e}")),
                 }
             }
+            if !ra_key.is_empty() {
+                match tabularium_core::retroachievements::check_library(
+                    &lib,
+                    &fetch,
+                    &ra_key,
+                    &[],
+                    rep,
+                ) {
+                    Ok(a) => r.done.push(format!(
+                        "Checked RetroAchievements ({} game(s) have achievements)",
+                        a.yes
+                    )),
+                    Err(e) => r.errors.push(format!("RetroAchievements: {e}")),
+                }
+            }
             if let Ok(roms) = lib.active() {
                 let pool = roms
                     .into_iter()
@@ -575,6 +745,10 @@ impl RomApp {
             return;
         }
         self.fix_summary(ui);
+        if self.clean.open_ra {
+            self.ra_other_versions(ui);
+            return;
+        }
         self.art_result(ui);
         self.art_coverage(ui);
         if !self.clean.conflicts.is_empty() {

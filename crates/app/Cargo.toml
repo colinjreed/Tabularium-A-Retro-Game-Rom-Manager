@@ -24,4 +24,5 @@ snapshots = ["egui_kittest/snapshot", "egui_kittest/wgpu"]
 
 [dev-dependencies]
 egui_kittest = { version = "0.37.0", features = ["eframe"] }
+md-5 = "0.11.0"
 tempfile = "3"
