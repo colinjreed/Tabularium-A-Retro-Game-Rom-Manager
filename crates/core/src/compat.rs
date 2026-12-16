@@ -1020,7 +1020,9 @@ pub fn apply_lists(lib: &Library) -> Result<ApplyReport> {
         if let Some(c) = &r.crc {
             by_crc.entry(c.to_uppercase()).or_default().push(r);
         }
-        by_key.entry(r.key.clone()).or_default().push(r);
+        if !r.key.is_empty() {
+            by_key.entry(r.key.clone()).or_default().push(r);
+        }
     }
     lib.begin()?;
     lib.db

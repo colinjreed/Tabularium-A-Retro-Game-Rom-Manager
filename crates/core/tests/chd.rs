@@ -217,3 +217,22 @@ fn chds_hold_exactly_what_chdman_would_make() {
         );
     }
 }
+
+#[test]
+fn a_gdi_with_a_missing_track_is_refused() {
+    // A missing track used to read as 0 bytes and become blank padding:
+    // a CHD that passed its check but couldn't be played.
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    write(
+        &dir.join("dc.gdi"),
+        b"3\n1 0 4 2352 track01.bin 0\n2 450 0 2352 track02.raw 0\n3 45000 4 2352 track03.bin 0\n",
+    );
+    write(&dir.join("track01.bin"), &track(300, 3));
+    write(&dir.join("track03.bin"), &track(523, 7));
+    let err = chd::toc::parse(&dir.join("dc.gdi")).unwrap_err();
+    assert!(err.contains("track02.raw"), "{err}");
+    let out = dir.join("dc.chd");
+    assert!(chd::write_file(&dir.join("dc.gdi"), chd::Kind::Cd, &out, &Silent).is_err());
+    assert!(!out.exists());
+}

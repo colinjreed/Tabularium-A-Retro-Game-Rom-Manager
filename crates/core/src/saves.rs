@@ -307,6 +307,20 @@ pub fn backup(
     card: &Path,
     rep: &dyn Reporter,
 ) -> Result<BackupReport> {
+    backup_keeping(lib_root, card_name, profile, card, None, rep)
+}
+
+/// [`backup`], but never removing the backup named `keep`, even when it's
+/// one of the oldest. A restore uses this so its safety backup can't prune
+/// the very backup being put back.
+fn backup_keeping(
+    lib_root: &Path,
+    card_name: &str,
+    profile: &Profile,
+    card: &Path,
+    keep: Option<&str>,
+    rep: &dyn Reporter,
+) -> Result<BackupReport> {
     let files = find_saves(card, profile);
     let mut report = BackupReport {
         found: files.len(),
@@ -381,12 +395,13 @@ pub fn backup(
     fs::rename(&partial, dir.join(&id))?;
     rep.progress(total, total, "");
     report.created = Some(id);
-    report.pruned = prune(lib_root, card_name)?;
+    report.pruned = prune(lib_root, card_name, keep)?;
     Ok(report)
 }
 
 /// Remove backups beyond the newest [`KEEP`], and any left half-made.
-fn prune(lib_root: &Path, card_name: &str) -> Result<usize> {
+/// The backup named `keep`, if any, is left alone; the next backup trims it.
+fn prune(lib_root: &Path, card_name: &str, keep: Option<&str>) -> Result<usize> {
     let dir = card_dir(lib_root, card_name);
     if let Ok(rd) = fs::read_dir(&dir) {
         for e in rd.filter_map(|e| e.ok()) {
@@ -397,6 +412,9 @@ fn prune(lib_root: &Path, card_name: &str) -> Result<usize> {
     }
     let mut removed = 0;
     for b in list(lib_root, card_name).into_iter().skip(KEEP) {
+        if keep == Some(b.id.as_str()) {
+            continue;
+        }
         fs::remove_dir_all(&b.path)?;
         removed += 1;
     }
@@ -443,7 +461,7 @@ pub fn restore(
         )));
     }
     let mut report = RestoreReport {
-        safety: backup(lib_root, card_name, profile, card, rep)?,
+        safety: backup_keeping(lib_root, card_name, profile, card, Some(backup_id), rep)?,
         ..Default::default()
     };
     let total = m.files.len();

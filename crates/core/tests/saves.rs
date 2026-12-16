@@ -190,3 +190,27 @@ fn each_firmware_looks_in_its_own_folder() {
         assert_eq!(found, [path], "{id}");
     }
 }
+
+#[test]
+fn restoring_the_oldest_backup_keeps_it() -> Result<()> {
+    // With a full set of backups, the safety backup a restore makes used to
+    // push the oldest one out, deleting the backup being put back.
+    let t = tempfile::tempdir()?;
+    let (lib, card) = (t.path().join("lib"), t.path().join("card"));
+    let batocera = profiles::get("batocera").unwrap();
+    for i in 0..KEEP {
+        write(
+            &card.join("saves/gb/Tetris.srm"),
+            format!("score {i}").as_bytes(),
+        );
+        saves::backup(&lib, "Knulli", batocera, &card, &Silent)?;
+    }
+    let oldest = saves::list(&lib, "Knulli").pop().expect("backups");
+    write(&card.join("saves/gb/Tetris.srm"), b"corrupted");
+
+    let done = saves::restore(&lib, "Knulli", &oldest.id, batocera, &card, &Silent)?;
+    assert_eq!(done.restored, 1);
+    assert_eq!(fs::read(card.join("saves/gb/Tetris.srm"))?, b"score 0");
+    assert!(oldest.path.is_dir(), "the restored backup is still there");
+    Ok(())
+}

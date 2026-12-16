@@ -836,14 +836,23 @@ pub fn export(
         }
         if profile.gamelist && !opts.dry_run {
             for (dir, paths) in by_dir {
-                profiles::remove_from_gamelist(&dest.join(&dir).join("gamelist.xml"), &paths)?;
+                if let Err(e) =
+                    profiles::remove_from_gamelist(&dest.join(&dir).join("gamelist.xml"), &paths)
+                {
+                    w.report.warnings.push(e.to_string());
+                }
             }
         }
     }
 
     if profile.gamelist && !opts.dry_run {
         for (dir, entries) in &gamelists {
-            profiles::write_gamelist(&dest.join(dir).join("gamelist.xml"), entries)?;
+            // An unreadable gamelist is left alone (and reported) rather
+            // than stopping the export before the card's file list is saved.
+            if let Err(e) = profiles::write_gamelist(&dest.join(dir).join("gamelist.xml"), entries)
+            {
+                w.report.warnings.push(e.to_string());
+            }
         }
     }
 

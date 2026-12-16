@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.5
+
+### Fixed
+- Putting back the oldest save backup no longer deletes that backup.
+- A `.gdi` disc with a missing track file is refused instead of being
+  turned into a CHD that's missing its data.
+- Opening, creating or closing a library clears the lists, results and
+  covers from the one before, so nothing from it can be acted on in the
+  new one. Switching libraries waits until the current task is done.
+- A moving import that's stopped partway now remembers every game it
+  already moved, instead of leaving them in the library folder unlisted.
+- An ES-DE `gamelist.xml` that can't be read is left as it is (with a
+  warning) instead of being replaced by a fresh, nearly empty one. The
+  file is also written in one step so an interruption can't cut it short.
+- Importing BIOS files while another task runs now waits instead of
+  taking that task's place.
+- Tidy up's *Move to Trash* re-checks each game first and leaves alone
+  any that changed since the list was made (renamed, compressed or
+  removed).
+- One game per title (1G1R) no longer treats every game with a
+  Japanese-only (or other non-Latin) title in a system as the same game
+  and keeps just one of them. Compatibility lists no longer match those
+  games to each other either.
+
+### Behind the scenes
+- The Mac version is now built on one of GitHub's Intel Macs, which are
+  easier to get than its Apple Silicon ones. It's still a universal app
+  for both kinds of Mac.
+
 ## 0.3.4
 
 ### Added

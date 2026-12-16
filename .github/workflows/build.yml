@@ -133,7 +133,10 @@ jobs:
           path: tabularium-windows-x86_64.zip
 
   macos:
-    runs-on: macos-latest
+    # An Intel Mac: GitHub's Apple Silicon ones are often too busy to get.
+    # It still builds for both (see the targets below) and joins them into
+    # one universal app.
+    runs-on: macos-15-intel
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:

@@ -876,3 +876,118 @@ fn moving_duplicates_puts_them_in_the_trash_not_left_behind() -> Result<()> {
     assert!(third.join("NES/Game 0.nes").exists());
     Ok(())
 }
+
+/// Counts, at each step of an import, how many games another connection
+/// can see saved in the library.
+struct SavedSoFar {
+    db: std::path::PathBuf,
+    seen: Mutex<Vec<(usize, i64)>>,
+}
+
+impl tabularium_core::progress::Reporter for SavedSoFar {
+    fn progress(&self, done: usize, _: usize, current: &str) {
+        // Only the import steps themselves, named by the game's file.
+        if !current.starts_with("Game ") {
+            return;
+        }
+        let db = rusqlite::Connection::open(&self.db).unwrap();
+        let n: i64 = db
+            .query_row("SELECT COUNT(*) FROM roms", [], |r| r.get(0))
+            .unwrap();
+        self.seen.lock().unwrap().push((done, n));
+    }
+    fn log(&self, _: String) {}
+}
+
+#[test]
+fn a_move_import_saves_each_game_as_it_goes() -> Result<()> {
+    // Moving takes files out of the source at once. If records were only
+    // saved every 200 games, a crash mid-import would leave moved files in
+    // the library that nothing knows about.
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src/NES");
+    for i in 0..5 {
+        write(
+            &src.join(format!("Game {i}.nes")),
+            &rand(4096, &format!("move{i}")),
+        );
+    }
+    let lib = Library::create(&tmp.path().join("lib"))?;
+    let rep = SavedSoFar {
+        db: lib.root.join("library.db"),
+        seen: Mutex::new(vec![]),
+    };
+    let moving = ImportOptions {
+        move_files: true,
+        ..Default::default()
+    };
+    import(&lib, &[tmp.path().join("src")], &moving, &rep)?;
+    let seen = rep.seen.into_inner().unwrap();
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    for (done, saved) in &seen {
+        assert_eq!(*saved, *done as i64, "before game {done}: {seen:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_gamelist_is_left_alone() {
+    // One bad character in a gamelist.xml written by another scraper used
+    // to make it read as empty, and the next export wrote over it.
+    let tmp = tempfile::tempdir().unwrap();
+    let gl = tmp.path().join("roms/gb/gamelist.xml");
+    let original = b"<gameList><game><path>./Tetris.gb</path><playcount>12</playcount>\
+                     <desc>Blocks & lines</desc></game></gameList>";
+    write(&gl, original);
+    let entry = profiles::GamelistEntry {
+        path: "./Zelda.gb".into(),
+        name: "Zelda".into(),
+        image: None,
+    };
+    assert!(profiles::write_gamelist(&gl, &[entry]).is_err());
+    assert!(profiles::remove_from_gamelist(&gl, &["./Tetris.gb".into()]).is_err());
+    assert_eq!(fs::read(&gl).unwrap(), original);
+
+    // A missing gamelist still starts a new one.
+    let new = tmp.path().join("roms/nes/gamelist.xml");
+    let entry = profiles::GamelistEntry {
+        path: "./Metroid.nes".into(),
+        name: "Metroid".into(),
+        image: None,
+    };
+    profiles::write_gamelist(&new, &[entry]).unwrap();
+    assert_eq!(profiles::gamelist_games(&new).len(), 1);
+}
+
+#[test]
+fn one_game_one_rom_keeps_different_japanese_only_titles() {
+    use tabularium_core::filters::pick_1g1r;
+    use tabularium_core::library::Rom;
+    use tabularium_core::naming;
+    let rom = |id: i64, stem: &str| {
+        let p = naming::parse(stem);
+        Rom {
+            id,
+            system: "nes".into(),
+            stem: stem.into(),
+            title: p.title,
+            key: p.key,
+            regions: p.regions,
+            revision: p.revision,
+            status: "active".into(),
+            ..Default::default()
+        }
+    };
+    let roms = vec![
+        rom(1, "ドラゴンクエスト (Japan)"),
+        rom(2, "ファイナルファンタジー (Japan)"),
+        rom(3, "ドラゴンクエスト (Japan) (Rev 1)"),
+    ];
+    assert!(roms.iter().all(|r| r.key.is_empty()));
+    let (kept, dropped) = pick_1g1r(roms, &["Japan".to_string()]);
+    // Two different games: both stay, and only the older Dragon Quest goes.
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(kept.iter().any(|r| r.id == 2));
+    assert_eq!(dropped.len(), 1);
+    assert!(dropped.contains_key(&1) || dropped.contains_key(&3));
+}

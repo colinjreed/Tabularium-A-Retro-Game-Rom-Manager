@@ -155,20 +155,61 @@ impl RomApp {
     }
 
     pub fn open_library(&mut self, path: PathBuf) {
+        if self.refuse_switch_while_busy() {
+            return;
+        }
         match Library::open(&path) {
             Ok(lib) => {
                 self.settings.remember_library(lib.root.clone());
                 self.lib = Some(lib);
-                self.view = LibraryView::default();
-                self.cards = Default::default();
-                self.bios = Default::default();
+                self.forget_library_state();
                 self.reload();
             }
             Err(e) => self.notify_err(e.to_string()),
         }
     }
 
+    /// Close the open library, if no job is using it.
+    pub fn close_library(&mut self) {
+        if self.refuse_switch_while_busy() {
+            return;
+        }
+        self.lib = None;
+        self.settings.library = None;
+        self.data = Default::default();
+        self.forget_library_state();
+    }
+
+    /// A running job keeps working on the library it started with, and its
+    /// result is applied to whatever is open when it ends, so switching
+    /// waits until it's done.
+    fn refuse_switch_while_busy(&mut self) -> bool {
+        if self.busy() {
+            self.notify_err(
+                "Wait for the current task to finish (or stop it) before switching libraries.",
+            );
+        }
+        self.busy()
+    }
+
+    /// Drop everything worked out for the previous library. Lists of games
+    /// to trash, rename or forget hold that library's game IDs and paths,
+    /// and acting on them in another library would hit unrelated games.
+    /// Choices like rules, image types and skipped systems are kept.
+    fn forget_library_state(&mut self) {
+        self.view = LibraryView::default();
+        self.cards = Default::default();
+        self.bios = Default::default();
+        self.genre_report = None;
+        self.import.result = None;
+        self.clean.forget_library();
+        self.artwork.forget_library();
+    }
+
     pub fn create_library(&mut self, path: PathBuf) {
+        if self.refuse_switch_while_busy() {
+            return;
+        }
         match Library::create(&path) {
             Ok(_) => self.open_library(path),
             Err(e) => self.notify_err(e.to_string()),
@@ -254,12 +295,19 @@ impl RomApp {
                     ));
                 }
             }
-            Some(JobOutput::Trashed(n)) => {
+            Some(JobOutput::Trashed { moved, changed }) => {
                 self.reload();
                 self.clean.results = None;
-                self.notify(format!(
-                    "Moved {n} ROM(s) to the trash. You can restore them from Library > Trash."
-                ));
+                let mut msg = format!(
+                    "Moved {moved} ROM(s) to the trash. You can restore them from Library > Trash."
+                );
+                if changed > 0 {
+                    msg += &format!(
+                        " {changed} were left alone because they changed since the list was made; \
+                         press Find what could go again to check them."
+                    );
+                }
+                self.notify(msg);
             }
             Some(JobOutput::Export {
                 report,
@@ -330,6 +378,8 @@ impl RomApp {
                 });
                 if applied {
                     self.reload();
+                    // The "could go" list holds the old names and paths.
+                    self.clean.results = None;
                     let mut msg = format!("Renamed {} ROM(s).", report.applied);
                     if !report.conflicts.is_empty() {
                         msg += &format!(
@@ -391,6 +441,8 @@ impl RomApp {
             }
             Some(JobOutput::Chd(r)) => {
                 self.reload();
+                // Converted games have new files, so the old list is stale.
+                self.clean.results = None;
                 if r.converted > 0 && r.failed.is_empty() {
                     self.clean.open_chd = false;
                 }

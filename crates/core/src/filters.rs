@@ -232,12 +232,24 @@ pub fn variant_key(rom: &Rom) -> String {
     naming::strip_disc(&rom.stem).to_lowercase()
 }
 
+/// The key games are grouped on for 1G1R. A title with no Latin letters or
+/// digits (a Japanese-only name, say) has an empty title key, so it falls back
+/// to its own lowercased title rather than landing in one group with every
+/// other such game.
+fn group_key(rom: &Rom) -> String {
+    if rom.key.is_empty() {
+        format!("\u{0}{}", rom.title.to_lowercase())
+    } else {
+        rom.key.clone()
+    }
+}
+
 /// Returns (kept, dropped id -> stem of the ROM that replaced it).
 pub fn pick_1g1r(roms: Vec<Rom>, priority: &[String]) -> (Vec<Rom>, HashMap<i64, String>) {
     let mut groups: BTreeMap<(String, String), Vec<Rom>> = BTreeMap::new();
     for r in roms {
         groups
-            .entry((r.system.clone(), r.key.clone()))
+            .entry((r.system.clone(), group_key(&r)))
             .or_default()
             .push(r);
     }

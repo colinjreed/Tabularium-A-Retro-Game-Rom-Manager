@@ -382,7 +382,13 @@ fn parse_gdi(text: &str, dir: &Path) -> TocResult<Toc> {
             _ => return Err(format!("unknown track type {ty} / size {size}")),
         };
         let file = dir.join(&tok[4]);
-        let frames = (file_size(&file) / size.max(1) as u64) as u32;
+        // A missing track would otherwise read as 0 bytes and be written as
+        // blank padding, making a CHD that checks out but can't be played.
+        let len = file_size(&file);
+        if len == 0 {
+            return Err(format!("{} is missing", file.display()));
+        }
+        let frames = (len / size.max(1) as u64) as u32;
         tracks[num - 1] = Some(Track {
             kind,
             datasize,
