@@ -522,7 +522,8 @@ pub fn enrich_genres_report(
             Ok(Some(m)) => m,
             Ok(None) => {
                 out.lines.push(format!(
-                    "{name}: {n} game(s), no free genre list for this system"
+                    "{name}: {}, no free genre list for this system",
+                    crate::count(n, "game", "games")
                 ));
                 continue;
             }
@@ -561,13 +562,16 @@ pub fn enrich_genres_report(
         out.lines.push(line);
     }
     if out.found > 0 {
-        rep.log(format!("Found genres for {} game(s).", out.found));
+        rep.log(format!(
+            "Found genres for {}.",
+            crate::count(out.found, "game", "games")
+        ));
     }
     if out.found == 0 && !failed.is_empty() {
         let (sys, why) = &failed[0];
         return Err(crate::Error::Other(format!(
-            "Couldn't download the genre lists for {} system(s) ({sys}: {why}).",
-            failed.len()
+            "Couldn't download the genre lists for {} ({sys}: {why}).",
+            crate::count(failed.len(), "system", "systems")
         )));
     }
     Ok(out)

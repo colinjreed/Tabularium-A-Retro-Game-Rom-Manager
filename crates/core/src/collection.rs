@@ -872,8 +872,8 @@ pub fn export(
     }
     if !sel.over_budget.is_empty() {
         warnings.insert(format!(
-            "{} ROM(s) left out to fit the size limit",
-            sel.over_budget.len()
+            "{} left out to fit the size limit",
+            crate::count(sel.over_budget.len(), "ROM", "ROMs")
         ));
     }
     w.report.warnings.extend(warnings);

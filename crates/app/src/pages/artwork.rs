@@ -181,26 +181,31 @@ impl RomApp {
         card(ui, |ui| {
             ui.label(
                 RichText::new(format!(
-                    "Artwork: {} image(s) downloaded · {} not found",
-                    r.found, r.missing
+                    "Artwork: {} downloaded · {} not found",
+                    crate::widgets::count(r.found, "image", "images"),
+                    r.missing
                 ))
                 .strong(),
             );
             if r.stand_ins > 0 {
                 ui.label(format!(
-                    "{} game(s) with no box art anywhere got a flyer, title screen or \
+                    "{} with no box art anywhere got a flyer, title screen or \
                      screenshot instead",
-                    r.stand_ins
+                    crate::widgets::count(r.stand_ins, "game", "games")
                 ));
             }
             if r.upgraded > 0 || r.still_stand_ins > 0 {
                 ui.label(format!(
-                    "Looked again: {} stand-in(s) replaced by real box art, {} still without one",
-                    r.upgraded, r.still_stand_ins
+                    "Looked again: {} replaced by real box art, {} still without one",
+                    crate::widgets::count(r.upgraded, "stand-in", "stand-ins"),
+                    r.still_stand_ins
                 ));
             }
             if r.genres > 0 {
-                ui.label(format!("Genres from ScreenScraper: {} game(s)", r.genres));
+                ui.label(format!(
+                    "Genres from ScreenScraper: {}",
+                    crate::widgets::count(r.genres, "game", "games")
+                ));
             }
             if let Some(s) = &r.stopped {
                 ui.colored_label(crate::widgets::err_color(ui), format!("Stopped: {s}"));
@@ -309,8 +314,8 @@ impl RomApp {
             if cov.bios > 0 {
                 ui.label(
                     RichText::new(format!(
-                        "{} BIOS file(s) left out: they aren't games and have no art.",
-                        cov.bios
+                        "{} left out: they aren't games and have no art.",
+                        crate::widgets::count(cov.bios, "BIOS file", "BIOS files")
                     ))
                     .weak(),
                 );

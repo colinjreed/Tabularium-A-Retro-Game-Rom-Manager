@@ -54,6 +54,20 @@ fn group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     ui.add_space(8.0);
 }
 
+impl RomApp {
+    /// Why the buttons that work on the card are switched off, shown when
+    /// the pointer rests on one.
+    fn why_copy_is_off(&self) -> &'static str {
+        if self.busy() {
+            "Wait for the current task to finish first"
+        } else if self.cards.dest.is_none() {
+            "Choose the card's folder above first"
+        } else {
+            "Fix the problem shown above first"
+        }
+    }
+}
+
 impl CollectionsPage {
     /// Keep the open editor in step when games are added from the Library.
     pub fn note_picked(&mut self, card: &str, ids: &[i64]) {
@@ -117,9 +131,19 @@ impl RomApp {
                     "Make one entry per handheld: which firmware it runs, which systems and games go on it, \
                      and how big the card is. Then copy it to the card in one click.",
                 );
+                let have_cards = self.cards.names.as_ref().is_some_and(|n| !n.is_empty());
                 card(ui, |ui| {
-                    ui.label("Your library stays untouched; each card gets its own selection, folder layout and artwork.");
-                    if crate::widgets::primary_button(ui, true, "➕ Set up an SD card").clicked() {
+                    if have_cards {
+                        ui.label("Pick a card on the left to change it or copy it, or set up another one.");
+                    } else {
+                        ui.label("Your library stays untouched; each card gets its own selection, folder layout and artwork.");
+                    }
+                    let label = if have_cards {
+                        "➕ Set up another SD card"
+                    } else {
+                        "➕ Set up an SD card"
+                    };
+                    if crate::widgets::primary_button(ui, true, label).clicked() {
                         self.new_collection();
                     }
                 });
@@ -300,7 +324,7 @@ impl RomApp {
                 for (t, label) in [
                     (CardTab::Device, "Device".to_string()),
                     (CardTab::Games, games),
-                    (CardTab::Copy, "Copy to card".to_string()),
+                    (CardTab::Copy, "Copy".to_string()),
                 ] {
                     let r = ui.add_sized(
                         [140.0, 30.0],
@@ -807,15 +831,20 @@ impl RomApp {
             ui.colored_label(
                 widgets::warn_color(ui),
                 format!(
-                    "{} game(s) don't fit and were left out",
-                    sel.over_budget.len()
+                    "{} and {} left out",
+                    crate::widgets::count(
+                        sel.over_budget.len(),
+                        "game doesn't fit",
+                        "games don't fit"
+                    ),
+                    crate::widgets::agree(sel.over_budget.len(), "was", "were")
                 ),
             );
         }
         ui.label(
             RichText::new(format!(
-                "{} version(s) filtered out by your rules",
-                sel.rejected.len()
+                "{} filtered out by your rules",
+                crate::widgets::count(sel.rejected.len(), "version", "versions")
             ))
             .weak(),
         );
@@ -826,12 +855,16 @@ impl RomApp {
             ui.label(RichText::new(format!("On the {}", d.label())).strong());
             if c.left_out > 0 {
                 ui.label(format!(
-                    "{} game(s) left out: they won't run on it",
-                    c.left_out
+                    "{} left out: {} run on it",
+                    crate::widgets::count(c.left_out, "game", "games"),
+                    crate::widgets::agree(c.left_out, "it won't", "they won't")
                 ));
             }
             if c.slowdown > 0 {
-                ui.label(format!("{} game(s) run with some slowdown", c.slowdown));
+                ui.label(format!(
+                    "{} with some slowdown",
+                    crate::widgets::count(c.slowdown, "game runs", "games run")
+                ));
             }
             let untested: usize = c.untested.values().sum();
             if untested > 0 {
@@ -839,8 +872,9 @@ impl RomApp {
                     ui.colored_label(
                         widgets::warn_color(ui),
                         format!(
-                            "{n} {} game(s) not rated for the {} yet",
+                            "{n} {} {} not rated for the {} yet",
                             systems::name_of(sys),
+                            crate::widgets::agree(n, "game", "games"),
                             d.chip().name
                         ),
                     );
@@ -860,8 +894,12 @@ impl RomApp {
                 ui.colored_label(
                     widgets::err_color(ui),
                     format!(
-                        "{} hand-picked game(s) won't run on it: {}",
-                        c.picked_broken.len(),
+                        "{} won't run on it: {}",
+                        crate::widgets::count(
+                            c.picked_broken.len(),
+                            "hand-picked game",
+                            "hand-picked games"
+                        ),
                         c.picked_broken
                             .iter()
                             .take(5)
@@ -938,6 +976,7 @@ impl RomApp {
                     self.cards.dest.is_some() && !self.busy(),
                     egui::Button::new("Read play history now"),
                 )
+                .on_disabled_hover_text(self.why_copy_is_off())
                 .clicked()
             {
                 self.start_read_history(ui.ctx(), root);
@@ -948,6 +987,7 @@ impl RomApp {
             if ui
                 .add_enabled(can, egui::Button::new("Preview"))
                 .on_hover_text("List what would be copied, without copying")
+                .on_disabled_hover_text(self.why_copy_is_off())
                 .clicked()
             {
                 self.start_export(ui.ctx(), root, true);
@@ -957,7 +997,10 @@ impl RomApp {
             } else {
                 "Copy"
             };
-            if crate::widgets::primary_button(ui, can, label).clicked() {
+            if crate::widgets::primary_button(ui, can, label)
+                .on_disabled_hover_text(self.why_copy_is_off())
+                .clicked()
+            {
                 self.start_export(ui.ctx(), root, false);
             }
         });
@@ -969,20 +1012,22 @@ impl RomApp {
                 let verb = if *dry { "Would copy" } else { "Copied" };
                 ui.label(
                     RichText::new(format!(
-                        "{verb} {} file(s), {}",
-                        rep.copied,
+                        "{verb} {}, {}",
+                        crate::widgets::count(rep.copied, "file", "files"),
                         human_size(rep.bytes_copied)
                     ))
                     .strong(),
                 );
                 ui.label(format!(
-                    "{} already up to date · {} image(s) · {} without art",
-                    rep.unchanged, rep.art, rep.art_missing
+                    "{} already up to date · {} · {} without art",
+                    rep.unchanged,
+                    crate::widgets::count(rep.art, "image", "images"),
+                    rep.art_missing
                 ));
                 if rep.removed > 0 {
                     ui.label(format!(
-                        "{} old file(s) {}",
-                        rep.removed,
+                        "{} {}",
+                        crate::widgets::count(rep.removed, "old file", "old files"),
                         if *dry { "would be removed" } else { "removed" }
                     ));
                 }
@@ -998,8 +1043,9 @@ impl RomApp {
                 if let Some(h) = &rep.history {
                     if h.found > 0 {
                         ui.label(format!(
-                            "Play history: {} game(s) played on the card, {} newly marked in the library",
-                            h.found, h.updated
+                            "Play history: {} played on the card, {} newly marked in the library",
+                            crate::widgets::count(h.found, "game", "games"),
+                            h.updated
                         ));
                     }
                     for n in &h.notes {
@@ -1009,8 +1055,9 @@ impl RomApp {
                 if !rep.suggest_playable.is_empty() {
                     if let Some(d) = col.device() {
                         ui.label(format!(
-                            "You've played {} game(s) on this card that aren't rated for the {} yet.",
-                            rep.suggest_playable.len(),
+                            "You've played {} on this card that {} rated for the {} yet.",
+                            crate::widgets::count(rep.suggest_playable.len(), "game", "games"),
+                            crate::widgets::agree(rep.suggest_playable.len(), "isn't", "aren't"),
                             d.chip().name
                         ));
                         if ui
@@ -1100,6 +1147,7 @@ impl RomApp {
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(can, egui::Button::new("Back up saves now"))
+                .on_disabled_hover_text(self.why_copy_is_off())
                 .clicked()
             {
                 self.start_backup_saves(ui.ctx(), root);
@@ -1120,10 +1168,10 @@ impl RomApp {
                     for b in &backups {
                         ui.horizontal(|ui| {
                             ui.label(format!(
-                                "{} · {} · {} file(s), {}",
+                                "{} · {} · {}, {}",
                                 tabularium_core::utc_date(b.created),
                                 ago(now - b.created),
-                                b.files,
+                                crate::widgets::count(b.files, "file", "files"),
                                 human_size(b.bytes)
                             ));
                             if ui
@@ -1162,9 +1210,11 @@ impl RomApp {
             ui.set_max_width(420.0);
             ui.heading("Put these saves back on the card?");
             ui.label(format!(
-                "The {} save file(s) from {} go back to {dest}, replacing the ones there.",
-                b.files,
-                tabularium_core::utc_date(b.created)
+                "The {} from {} {} back to {dest}, replacing {} there.",
+                crate::widgets::count(b.files, "save file", "save files"),
+                tabularium_core::utc_date(b.created),
+                crate::widgets::agree(b.files, "goes", "go"),
+                crate::widgets::agree(b.files, "the one", "the ones")
             ));
             ui.label(
                 "The card's saves are backed up first, so you can undo this. \

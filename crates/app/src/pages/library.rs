@@ -148,7 +148,7 @@ pub struct LibraryView {
     /// Show games by how they run on this device.
     pub runs_on: Option<String>,
     pub runs_filter: RunsFilter,
-    /// The device "Mark as" rates for.
+    /// The device that "Rate how it runs on" rates for.
     pub rate_device: Option<String>,
     pub achievements: RaFilter,
     anchor: Option<usize>,
@@ -274,8 +274,9 @@ impl RomApp {
     }
 
     fn filter_bar(&mut self, ui: &mut Ui) {
-        // Two fixed rows, so the table doesn't jump when the side panel opens.
-        ui.horizontal(|ui| {
+        // Two rows that wrap when the window (or the side panel) leaves too
+        // little room, rather than cutting the last filters off.
+        ui.horizontal_wrapped(|ui| {
             ui.label("🔍");
             ui.add(egui::TextEdit::singleline(&mut self.view.search).hint_text("Search titles…").desired_width(200.0));
             if !self.view.show_trash
@@ -308,7 +309,7 @@ impl RomApp {
         if self.view.show_trash {
             return;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let genres = self.data.genres.clone();
             let combo = egui::ComboBox::from_id_salt("genre-filter")
                 .selected_text(
@@ -362,7 +363,11 @@ impl RomApp {
                 });
             crate::widgets::name_for_screen_readers(&combo.response, "Played");
             let mine = self.settings.my_devices.clone();
-            widgets::device_picker(ui, "runs-on", &mut self.view.runs_on, &mine, "Any device");
+            // About as wide as the other filters; the list it opens is wider.
+            ui.scope(|ui| {
+                ui.set_max_width(170.0);
+                widgets::device_picker(ui, "runs-on", &mut self.view.runs_on, &mine, "Any device");
+            });
             if self.view.runs_on.is_some() {
                 let combo = egui::ComboBox::from_id_salt("runs-filter")
                     .selected_text(self.view.runs_filter.label())
@@ -463,6 +468,10 @@ impl RomApp {
                 self.view.filtered.len()
             )
         };
+        if self.view.filtered.is_empty() {
+            self.empty_list(ui);
+            return;
+        }
         ui.label(RichText::new(hint).weak());
         let show_trash = self.view.show_trash;
         let rows = self.view.filtered.clone();
@@ -489,7 +498,7 @@ impl RomApp {
                             .resizable(true),
                     )
                     .column(
-                        egui_extras::Column::initial(100.0)
+                        egui_extras::Column::initial(130.0)
                             .at_least(50.0)
                             .clip(true)
                             .resizable(true),
@@ -592,6 +601,44 @@ impl RomApp {
         if let Some(idx) = clicked {
             self.click_row(ui, idx);
         }
+    }
+
+    /// What the list shows when nothing is in it: why, and the way out.
+    fn empty_list(&mut self, ui: &mut Ui) {
+        let v = &self.view;
+        let search = v.search.trim().to_string();
+        let filtered = !search.is_empty()
+            || v.genre.is_some()
+            || v.tag.is_some()
+            || v.played != PlayedFilter::Any
+            || v.runs_on.is_some()
+            || v.achievements != RaFilter::Any;
+        let trash = v.show_trash;
+        ui.add_space(48.0);
+        ui.vertical_centered(|ui| {
+            let line = if trash {
+                "The trash is empty.".to_string()
+            } else if !search.is_empty() {
+                format!("No games match “{search}”.")
+            } else if filtered {
+                "No games match these filters.".to_string()
+            } else {
+                "No games here.".to_string()
+            };
+            ui.label(RichText::new(line).size(crate::themes::fs(16.0)));
+            if !trash && filtered {
+                ui.add_space(8.0);
+                if widgets::primary_button(ui, true, "Clear search and filters").clicked() {
+                    let v = &mut self.view;
+                    v.search.clear();
+                    v.genre = None;
+                    v.tag = None;
+                    v.played = PlayedFilter::Any;
+                    v.runs_on = None;
+                    v.achievements = RaFilter::Any;
+                }
+            }
+        });
     }
 
     /// Arrow keys, Page Up/Down and Home/End move the selection; with Shift
@@ -700,8 +747,8 @@ impl RomApp {
                     let what = rating.map_or("Cleared the rating", |r| r.label());
                     let chip_name = compat::chip(chip).map(|c| c.name).unwrap_or(chip);
                     self.notify(format!(
-                        "{what}: {} game(s) on {chip_name} devices.",
-                        ids.len()
+                        "{what}: {} on {chip_name} devices.",
+                        crate::widgets::count(ids.len(), "game", "games")
                     ));
                 }
                 Err(e) => self.notify_err(e.to_string()),
@@ -710,14 +757,14 @@ impl RomApp {
         self.reload();
     }
 
-    /// "Mark as" for the chosen device: Playable / Some slowdown / Not compatible.
+    /// Rating for the chosen device: Playable / Some slowdown / Not compatible.
     fn rate_editor(&mut self, ui: &mut Ui, ids: &[i64]) {
         let mine = self.settings.my_devices.clone();
         if self.view.rate_device.is_none() {
             self.view.rate_device = self.view.runs_on.clone().or_else(|| mine.first().cloned());
         }
         ui.horizontal_wrapped(|ui| {
-            ui.label("Mark as, on");
+            ui.label("Rate how it runs on");
             widgets::device_picker(
                 ui,
                 &format!("rate-device-{}", ids.len()),
@@ -851,7 +898,10 @@ impl RomApp {
         match res {
             Ok(added) => {
                 self.cards.note_picked(card, ids);
-                self.notify(format!("Added {added} game(s) to '{card}'."));
+                self.notify(format!(
+                    "Added {} to '{card}'.",
+                    crate::widgets::count(added, "game", "games")
+                ));
             }
             Err(e) => self.notify_err(e.to_string()),
         }
@@ -994,7 +1044,10 @@ impl RomApp {
             }
             self.view.selected.clear();
             self.reload();
-            self.notify(format!("Moved {} game(s) to the trash.", roms.len()));
+            self.notify(format!(
+                "Moved {} to the trash.",
+                crate::widgets::count(roms.len(), "game", "games")
+            ));
         }
     }
 
@@ -1048,7 +1101,10 @@ impl RomApp {
             });
             let mut facts = vec![];
             if rom.play_count > 0 {
-                facts.push(format!("played {} time(s)", rom.play_count));
+                facts.push(format!(
+                    "played {}",
+                    crate::widgets::count(rom.play_count, "time", "times")
+                ));
             }
             if let Some(t) = rom.last_played.filter(|t| *t > 0.0) {
                 facts.push(format!("last on {}", date_string(t)));
@@ -1101,7 +1157,13 @@ impl RomApp {
                 kv("System", systems::name_of(&rom.system).to_string());
                 kv("File", rom.file_name().to_string());
                 if rom.files.len() > 1 {
-                    kv("Also", format!("{} more file(s)", rom.files.len() - 1));
+                    kv(
+                        "Also",
+                        format!(
+                            "{} more",
+                            crate::widgets::count(rom.files.len() - 1, "file", "files")
+                        ),
+                    );
                 }
                 kv(
                     "Regions",

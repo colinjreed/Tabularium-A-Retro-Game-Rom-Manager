@@ -163,7 +163,10 @@ fn saves_are_backed_up_and_put_back() {
     h.run();
     h.get_by_label_contains("Mini").click();
     h.run();
-    h.get_by_label("Copy to card").click();
+    h.get_all_by_role_and_label(Role::Button, "Copy")
+        .next()
+        .unwrap()
+        .click();
     h.state_mut().cards.dest = Some(card.clone());
     h.run();
     h.get_by_label("Back up saves now").click();
@@ -234,9 +237,9 @@ fn retroachievements_are_checked_and_shown() {
         .unwrap()
         .click();
     h.run();
-    h.get_by_label_contains("1 game(s) have achievements");
+    h.get_by_label_contains("1 game has achievements");
     // The other version is listed on the right, with a link to the game.
-    h.get_by_label("1 game(s) need another version");
+    h.get_by_label("1 game needs another version");
     h.get_by_label_contains("Space Race · 3 achievements");
 
     h.get_all_by_role_and_label(Role::Button, "Library")
@@ -283,11 +286,11 @@ fn disc_games_are_compressed_to_chd() {
         .unwrap()
         .click();
     h.run();
-    h.get_by_label_contains("1 disc game(s) take");
+    h.get_by_label_contains("1 disc game takes");
     h.get_by_label("Compress…").click();
     h.run();
-    h.get_by_label_contains("PlayStation · 1 game(s)");
-    h.get_by_label_contains("Compress 1 game(s)").click();
+    h.get_by_label_contains("PlayStation · 1 game ·");
+    h.get_by_label_contains("Compress 1 game ·").click();
     finish_job(&mut h);
     h.get_by_label("Every disc game is a compressed CHD");
     let game = h

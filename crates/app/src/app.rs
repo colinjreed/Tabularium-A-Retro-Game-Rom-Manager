@@ -44,6 +44,12 @@ impl Page {
     }
 }
 
+/// The same margin the pages built from panels get (Library, Tidy up, SD
+/// cards), so every page's heading sits in the same place.
+fn page_margin<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new().inner_margin(8).show(ui, add).inner
+}
+
 /// The sidebar's width, and its width when collapsed to icons.
 const NAV_WIDE: f32 = 180.0;
 const NAV_NARROW: f32 = 60.0;
@@ -112,6 +118,12 @@ impl RomApp {
             st.spacing.item_spacing = egui::vec2(8.0, 6.0);
             st.spacing.button_padding = egui::vec2(10.0, 4.0);
             st.interaction.selectable_labels = false;
+            // Switched-off buttons fade further than egui's default, so they
+            // don't look like working ones.
+            st.visuals.disabled_alpha = 0.35;
+            // egui's small text is 9 points, too small for the notes that use it.
+            st.text_styles
+                .insert(egui::TextStyle::Small, egui::FontId::proportional(11.0));
             st
         };
         let mut base_styles = (
@@ -293,13 +305,17 @@ impl RomApp {
             Some(JobOutput::EmptiedTrash(r)) => {
                 self.reload();
                 if r.kept == 0 {
-                    self.notify(format!("Deleted {} ROM(s) for good.", r.deleted));
+                    self.notify(format!(
+                        "Deleted {} for good.",
+                        crate::widgets::count(r.deleted, "ROM", "ROMs")
+                    ));
                 } else {
                     self.notify_err(format!(
-                        "Deleted {} ROM(s); {} couldn't be deleted and are still in the Trash \
+                        "Deleted {}; {} couldn't be deleted and {} still in the Trash \
                          (is a file open somewhere?). First: {}",
-                        r.deleted,
+                        crate::widgets::count(r.deleted, "ROM", "ROMs"),
                         r.kept,
+                        crate::widgets::agree(r.kept, "is", "are"),
                         r.failed.first().map(String::as_str).unwrap_or("")
                     ));
                 }
@@ -308,7 +324,9 @@ impl RomApp {
                 self.reload();
                 self.clean.results = None;
                 let mut msg = format!(
-                    "Moved {moved} ROM(s) to the trash. You can restore them from Library > Trash."
+                    "Moved {} to the trash. You can restore {} from Library > Trash.",
+                    crate::widgets::count(moved, "ROM", "ROMs"),
+                    crate::widgets::agree(moved, "it", "them")
                 );
                 if changed > 0 {
                     msg += &format!(
@@ -338,9 +356,10 @@ impl RomApp {
             Some(JobOutput::SavesRestored(r)) => {
                 self.cards.backups = None;
                 self.notify(format!(
-                    "Put {} save file(s) back on the card ({} were already the same). \
+                    "Put {} back on the card ({} already the same). \
                      What was on the card before is kept in its backups.",
-                    r.restored, r.unchanged
+                    crate::widgets::count(r.restored, "save file", "save files"),
+                    r.unchanged
                 ));
             }
             Some(JobOutput::History(h)) => {
@@ -349,8 +368,9 @@ impl RomApp {
                     "No play history found on that card (EmulationStation-based firmware and Onion OS keep it).".to_string()
                 } else {
                     format!(
-                        "{} game(s) played on the card; {} newly marked as played.",
-                        h.found, h.updated
+                        "{} played on the card; {} newly marked as played.",
+                        crate::widgets::count(h.found, "game", "games"),
+                        h.updated
                     )
                 };
                 if let Some(n) = h.notes.first() {
@@ -360,7 +380,10 @@ impl RomApp {
             }
             Some(JobOutput::ScummvmIds(found, missing)) => {
                 self.reload();
-                let mut msg = format!("Found {found} ScummVM game ID(s).");
+                let mut msg = format!(
+                    "Found {}.",
+                    crate::widgets::count(found, "ScummVM game ID", "ScummVM game IDs")
+                );
                 if missing > 0 {
                     msg += &format!(
                         " {missing} still unknown: select them in the Library to set the ID by hand."
@@ -371,12 +394,16 @@ impl RomApp {
             Some(JobOutput::DiscsRechecked(n)) => {
                 self.reload();
                 self.notify(format!(
-                    "Rechecked {n} disc game(s). Use 'Find ROMs to remove' to see any copies."
+                    "Rechecked {}. Use 'Find ROMs to remove' to see any copies.",
+                    crate::widgets::count(n, "disc game", "disc games")
                 ));
             }
             Some(JobOutput::Genres(r)) => {
                 self.reload();
-                self.notify(format!("Found genres for {} game(s).", r.found));
+                self.notify(format!(
+                    "Found genres for {}.",
+                    crate::widgets::count(r.found, "game", "games")
+                ));
                 self.genre_report = Some(r);
             }
             Some(JobOutput::Rename { report, applied }) => {
@@ -389,7 +416,10 @@ impl RomApp {
                     self.reload();
                     // The "could go" list holds the old names and paths.
                     self.clean.results = None;
-                    let mut msg = format!("Renamed {} ROM(s).", report.applied);
+                    let mut msg = format!(
+                        "Renamed {}.",
+                        crate::widgets::count(report.applied, "ROM", "ROMs")
+                    );
                     if !report.conflicts.is_empty() {
                         msg += &format!(
                             " {} skipped because the name was taken: they're listed in Tidy up, \
@@ -414,19 +444,27 @@ impl RomApp {
             Some(JobOutput::Compat { added, report }) => {
                 self.reload();
                 let mut msg = match &added {
-                    Some((name, n)) => format!("Added '{name}' with {n} rating(s). "),
+                    Some((name, n)) => format!(
+                        "Added '{name}' with {}. ",
+                        crate::widgets::count(n, "rating", "ratings")
+                    ),
                     None => String::new(),
                 };
                 msg += &format!(
-                    "{} game(s) in your library are rated from {} list(s).",
-                    report.games, report.lists
+                    "{} in your library {} rated from {}.",
+                    crate::widgets::count(report.games, "game", "games"),
+                    crate::widgets::agree(report.games, "is", "are"),
+                    crate::widgets::count(report.lists, "list", "lists")
                 );
                 if added.is_some() {
                     self.clean.list_name.clear();
                     self.clean.list_link.clear();
                 }
                 if let Some(e) = report.errors.first() {
-                    msg += &format!(" {} problem(s): {e}", report.errors.len());
+                    msg += &format!(
+                        " {}: {e}",
+                        crate::widgets::count(report.errors.len(), "problem", "problems")
+                    );
                 }
                 self.notify(msg);
             }
@@ -468,10 +506,17 @@ impl RomApp {
                 self.clean.rename = (!report.changes.is_empty()).then_some(report);
                 let mut msg = "Checked the library.".to_string();
                 if let Some(n) = self.clean.names_to_fix.filter(|n| *n > 0) {
-                    msg += &format!(" {n} name(s) could be fixed: they're listed on the right.");
+                    msg += &format!(
+                        " {} could be fixed: {} listed on the right.",
+                        crate::widgets::count(n, "name", "names"),
+                        crate::widgets::agree(n, "it's", "they're")
+                    );
                 }
                 if missing > 0 {
-                    msg += &format!(" {missing} game(s) have missing files: use Repair.");
+                    msg += &format!(
+                        " {} missing files: use Repair.",
+                        crate::widgets::count(missing, "game has", "games have")
+                    );
                 }
                 self.notify(msg);
             }
@@ -484,7 +529,10 @@ impl RomApp {
                 self.clean.results = Some(r.removable);
                 self.clean.fixed = Some(r.done);
                 if let Some(e) = r.errors.first() {
-                    self.notify_err(format!("{} step(s) had problems: {e}", r.errors.len()));
+                    self.notify_err(format!(
+                        "{} had problems: {e}",
+                        crate::widgets::count(r.errors.len(), "step", "steps")
+                    ));
                 } else {
                     self.notify("Done. Anything that needs your OK is listed on the right.");
                 }
@@ -510,8 +558,13 @@ impl RomApp {
                     }
                 } else {
                     msg = format!(
-                        "{msg} {} game(s) still have no files: they're listed on the right.",
-                        r.missing.len()
+                        "{msg} {} no files: {} listed on the right.",
+                        crate::widgets::count(
+                            r.missing.len(),
+                            "game still has",
+                            "games still have"
+                        ),
+                        crate::widgets::agree(r.missing.len(), "it's", "they're")
                     )
                     .trim()
                     .to_string();
@@ -527,7 +580,10 @@ impl RomApp {
                     .retain(|c| !r.done.contains(&c.change.rom.id));
                 let mut parts = vec![];
                 if r.merged > 0 {
-                    parts.push(format!("Merged {} duplicate(s)", r.merged));
+                    parts.push(format!(
+                        "Merged {}",
+                        crate::widgets::count(r.merged, "duplicate", "duplicates")
+                    ));
                 }
                 if r.trashed > 0 {
                     parts.push(format!("moved {} to the Trash", r.trashed));
@@ -869,7 +925,10 @@ impl RomApp {
         }
         self.reload();
         if errors.is_empty() {
-            self.notify(format!("Restored {n} ROM(s)."));
+            self.notify(format!(
+                "Restored {}.",
+                crate::widgets::count(n, "ROM", "ROMs")
+            ));
         } else {
             self.notify_err(format!(
                 "Restored {n}; {} failed: {}",
@@ -886,7 +945,10 @@ impl RomApp {
         let mut close = false;
         egui::Modal::new(egui::Id::unique("genre-report")).show(ui.ctx(), |ui| {
             ui.set_max_width(640.0);
-            ui.heading(format!("Genres found for {} game(s)", r.found));
+            ui.heading(format!(
+                "Genres found for {}",
+                crate::widgets::count(r.found, "game", "games")
+            ));
             ui.label(
                 RichText::new(
                     "Per system: games matched, of those without a genre. Disc-based systems \
@@ -924,7 +986,8 @@ impl RomApp {
         let modal = egui::Modal::new(egui::Id::unique("empty-trash")).show(ui.ctx(), |ui| {
             ui.heading("Empty the trash?");
             ui.label(format!(
-                "This permanently deletes {n} ROM(s) ({}). It can't be undone.",
+                "This permanently deletes {} ({}). It can't be undone.",
+                crate::widgets::count(n, "ROM", "ROMs"),
                 human_size(bytes)
             ));
             ui.add_space(8.0);
@@ -999,19 +1062,19 @@ impl eframe::App for RomApp {
                     Page::Library => self.library_page(ui),
                     Page::Import => {
                         egui::ScrollArea::vertical()
-                            .show(ui, |ui| self.import_page(ui))
+                            .show(ui, |ui| page_margin(ui, |ui| self.import_page(ui)))
                             .inner
                     }
                     Page::Clean => self.clean_page(ui),
                     Page::Bios => {
                         egui::ScrollArea::vertical()
-                            .show(ui, |ui| self.bios_page(ui))
+                            .show(ui, |ui| page_margin(ui, |ui| self.bios_page(ui)))
                             .inner
                     }
                     Page::Collections => self.collections_page(ui),
                     Page::Settings => {
                         egui::ScrollArea::vertical()
-                            .show(ui, |ui| self.settings_page(ui))
+                            .show(ui, |ui| page_margin(ui, |ui| self.settings_page(ui)))
                             .inner
                     }
                 }

@@ -99,7 +99,7 @@ impl RomApp {
     pub fn bios_page(&mut self, ui: &mut Ui) {
         page_title(
             ui,
-            "BIOS files",
+            "BIOS",
             "Some systems need the original console's BIOS. Files are recognised by their contents, \
              whatever they're called.",
         );

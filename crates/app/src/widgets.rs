@@ -78,6 +78,23 @@ pub fn err_color(ui: &Ui) -> Color32 {
     }
 }
 
+/// A count with its word in the right form: "1 game", "3 games". The words
+/// can carry a verb too: `count(n, "game has", "games have")`.
+pub fn count(n: impl std::fmt::Display, one: &str, many: &str) -> String {
+    let n = n.to_string();
+    let word = if n == "1" { one } else { many };
+    format!("{n} {word}")
+}
+
+/// The word that agrees with a count: `agree(n, "is", "are")`.
+pub fn agree<'a>(n: impl std::fmt::Display, one: &'a str, many: &'a str) -> &'a str {
+    if n.to_string() == "1" {
+        one
+    } else {
+        many
+    }
+}
+
 /// The one button on a screen that does its main job, filled with the
 /// theme's selection colour so it stands out from the plain grey ones.
 pub fn primary_button(ui: &mut Ui, enabled: bool, text: &str) -> egui::Response {
@@ -543,7 +560,8 @@ fn folder_field_styled(
             primary_button(ui, typed, action)
         } else {
             ui.add_enabled(typed, egui::Button::new(action))
-        };
+        }
+        .on_disabled_hover_text("Type a folder path or choose one with Browse… first");
         if (go.clicked() || enter) && typed {
             out = Some(std::path::PathBuf::from(text.trim()));
         }

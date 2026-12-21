@@ -57,6 +57,13 @@ pub fn utc_date(t: f64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// A count with its word in the right form: "1 game", "3 games".
+pub fn count(n: impl std::fmt::Display, one: &str, many: &str) -> String {
+    let n = n.to_string();
+    let word = if n == "1" { one } else { many };
+    format!("{n} {word}")
+}
+
 /// "1.5 GB"-style sizes.
 pub fn human_size(n: u64) -> String {
     let mut v = n as f64;

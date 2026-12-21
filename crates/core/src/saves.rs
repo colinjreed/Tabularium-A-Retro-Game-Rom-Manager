@@ -197,13 +197,13 @@ impl BackupReport {
             "Saves: none found on the card.".into()
         } else if self.unchanged {
             format!(
-                "Saves: {} file(s), no changes since the last backup.",
-                self.found
+                "Saves: {}, no changes since the last backup.",
+                crate::count(self.found, "file", "files")
             )
         } else {
             format!(
-                "Saves: backed up {} file(s), {}.",
-                self.found,
+                "Saves: backed up {}, {}.",
+                crate::count(self.found, "file", "files"),
                 crate::human_size(self.bytes)
             )
         }
@@ -361,7 +361,10 @@ fn backup_keeping(
         fs::remove_dir_all(&partial)?;
     }
     fs::create_dir_all(&partial)?;
-    rep.log(format!("Backing up {} save file(s)", files.len()));
+    rep.log(format!(
+        "Backing up {}",
+        crate::count(files.len(), "save file", "save files")
+    ));
     let total = files.len();
     for (i, f) in files.iter().enumerate() {
         if rep.cancelled() {
