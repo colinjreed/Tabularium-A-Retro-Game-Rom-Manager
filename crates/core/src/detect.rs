@@ -6,6 +6,7 @@
 //! 3. folder names anywhere in the path ("PS1", "Game Boy (GB)", "megadrive", ...)
 //! 4. file headers for .bin / .iso / .cue (Genesis, 32X, PS1, PSP, Sega CD, Saturn)
 
+use crate::chd::toc::{cue_file_name, tokens};
 use crate::systems::{self, System, AMBIGUOUS_EXTS};
 use std::collections::HashSet;
 use std::fs::File;
@@ -57,21 +58,7 @@ fn cue_refs(path: &Path) -> Vec<PathBuf> {
     let dir = path.parent().unwrap_or(Path::new("."));
     read_text(path)
         .lines()
-        .filter_map(|line| {
-            let l = line.trim();
-            if !l.to_ascii_uppercase().starts_with("FILE ") {
-                return None;
-            }
-            let rest = l[5..].trim();
-            let name = if let Some(stripped) = rest.strip_prefix('"') {
-                stripped.split('"').next()?.to_string()
-            } else {
-                let mut parts: Vec<&str> = rest.split_whitespace().collect();
-                parts.pop(); // file type (BINARY, WAVE, ...)
-                parts.join(" ")
-            };
-            (!name.is_empty()).then(|| dir.join(name))
-        })
+        .filter_map(|line| cue_file_name(line).map(|n| dir.join(n)))
         .collect()
 }
 
@@ -81,18 +68,9 @@ fn gdi_refs(path: &Path) -> Vec<PathBuf> {
         .lines()
         .skip(1)
         .filter_map(|line| {
-            let l = line.trim();
-            let mut fields = l.splitn(5, char::is_whitespace);
-            for _ in 0..4 {
-                fields.next()?;
-            }
-            let rest = fields.next()?.trim();
-            let name = if let Some(s) = rest.strip_prefix('"') {
-                s.split('"').next()?.to_string()
-            } else {
-                rest.split_whitespace().next()?.to_string()
-            };
-            Some(dir.join(name))
+            // track, start, type, sector size, file, offset
+            let name = tokens(line).into_iter().nth(4)?;
+            (!name.is_empty()).then(|| dir.join(name))
         })
         .collect()
 }
@@ -215,8 +193,13 @@ pub fn sniff(path: &Path) -> Option<(&'static System, Confidence)> {
     use Confidence::*;
     let ext = ext_of(path);
     if ext == "cue" {
+        // A sheet pointing at another sheet (or itself) isn't followed:
+        // that could go round for ever.
         let refs = cue_refs(path);
-        return refs.first().filter(|p| p.exists()).and_then(|p| sniff(p));
+        return refs
+            .first()
+            .filter(|p| p.exists() && !matches!(ext_of(p).as_str(), "cue" | "gdi" | "m3u"))
+            .and_then(|p| sniff(p));
     }
     if !matches!(
         ext.as_str(),
@@ -755,4 +738,36 @@ pub fn scan_with_progress(
     out.sets.extend(detected.into_iter().flatten());
     out.from_cloud = cloud.into_inner();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Extra spaces between a .gdi's columns don't change which one is the
+    /// track's file.
+    #[test]
+    fn gdi_with_extra_spaces() {
+        let t = tempfile::tempdir().unwrap();
+        let gdi = t.path().join("Game.gdi");
+        std::fs::write(
+            &gdi,
+            "3\n1  0      4  2352  track01.bin  0\n2   600  0 2352 \"track 02.raw\" 0\n3 45000 4 2352 track03.bin 0\n",
+        )
+        .unwrap();
+        let names: Vec<String> = references(&gdi)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["track01.bin", "track 02.raw", "track03.bin"]);
+    }
+
+    /// A cue sheet that names itself is left alone rather than followed.
+    #[test]
+    fn cue_naming_itself_is_not_followed() {
+        let t = tempfile::tempdir().unwrap();
+        let cue = t.path().join("Loop.cue");
+        std::fs::write(&cue, "FILE \"Loop.cue\" BINARY\n  TRACK 01 MODE1/2352\n").unwrap();
+        assert!(sniff(&cue).is_none());
+    }
 }

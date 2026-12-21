@@ -1337,7 +1337,10 @@ impl RomApp {
             ui.horizontal(|ui| {
                 if ui.button("Delete").clicked() {
                     if let (Some(lib), Some(saved)) = (&self.lib, &self.cards.saved_name) {
-                        let _ = Collection::delete(lib, saved);
+                        if let Err(e) = Collection::delete(lib, saved) {
+                            self.notice =
+                                Some((format!("Couldn't delete '{saved}': {e}"), true));
+                        }
                     }
                     self.cards.current = None;
                     self.cards.saved_name = None;

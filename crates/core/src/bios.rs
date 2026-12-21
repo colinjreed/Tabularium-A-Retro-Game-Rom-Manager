@@ -6,6 +6,7 @@
 
 use crate::hashing::md5_file;
 use crate::profiles::Profile;
+use crate::progress::Reporter;
 use crate::systems;
 use std::collections::HashMap;
 use std::fs;
@@ -447,18 +448,27 @@ pub static REQUIREMENTS: &[Requirement] = &[
         system: "gamecube",
         required: false,
         any_of: true,
+        // USA and Japanese consoles share the same NTSC boot ROM, so both
+        // folders take the same dumps (as in libretro's System.dat). Any of
+        // the three revisions (1.0, 1.1, 1.2) works.
         files: &[
             f!(
                 "dolphin-emu/Sys/GC/USA/IPL.bin",
-                "b17148254a5799684c7d783206504926"
+                "b17148254a5799684c7d783206504926",
+                "019e39822a9ca3029124f74dd4d55ac4",
+                "fc924a7c879b661abc37cec4f018fdf3"
             ),
             f!(
                 "dolphin-emu/Sys/GC/EUR/IPL.bin",
-                "db92574caab77a7ec99d4605fd6f2450"
+                "db92574caab77a7ec99d4605fd6f2450",
+                "339848a0b7c2124cf155276c1e79cbd0",
+                "0cdda509e2da83c85bfe423dd87346cc"
             ),
             f!(
                 "dolphin-emu/Sys/GC/JAP/IPL.bin",
-                "b17148254a5799684c7d783206504926"
+                "b17148254a5799684c7d783206504926",
+                "019e39822a9ca3029124f74dd4d55ac4",
+                "fc924a7c879b661abc37cec4f018fdf3"
             ),
         ],
         note: "Dolphin runs games without it; the IPL only adds the GameCube boot animation.",
@@ -792,24 +802,46 @@ impl ReqStatus {
 
 const MAX_BIOS: u64 = 64 * 1024 * 1024;
 
+/// Sizes of the BIOS files this app knows (from libretro's System.dat),
+/// smallest first. Only files of one of these sizes are fingerprinted when
+/// looking for BIOS files under other names, so checking a card full of
+/// games doesn't read every game. A new BIOS entry needs its size here.
+const BIOS_SIZES: &[u64] = &[
+    256, 512, 1024, 2048, 2304, 4096, 8192, 10240, 16384, 32768, 42296, 65536, 98304, 131072,
+    143312, 196608, 262144, 288768, 524288, 552039, 552042, 660996, 661670, 786432, 953078,
+    1048576, 1073060, 2097152, 2359296, 4194304, 4700395, 7022501, 9321533, 16777216,
+];
+
+fn could_be_bios(size: u64) -> bool {
+    BIOS_SIZES.binary_search(&size).is_ok()
+}
+
 #[derive(Default)]
 struct FolderIndex {
     by_md5: HashMap<String, PathBuf>,
     by_name: HashMap<String, PathBuf>,
 }
 
-fn index_folder(folder: &Path) -> FolderIndex {
+fn index_folder(folder: &Path, rep: &dyn Reporter) -> FolderIndex {
     let mut idx = FolderIndex::default();
+    let mut seen = 0usize;
     for e in WalkDir::new(folder)
         .into_iter()
         .flatten()
         .filter(|e| e.file_type().is_file())
     {
+        if rep.cancelled() {
+            break;
+        }
+        seen += 1;
+        if seen.is_multiple_of(500) {
+            rep.progress(0, 0, &format!("Looking through {seen} files…"));
+        }
         let p = e.path().to_path_buf();
         idx.by_name
             .entry(e.file_name().to_string_lossy().to_lowercase())
             .or_insert(p.clone());
-        if e.metadata().map(|m| m.len() <= MAX_BIOS).unwrap_or(false) {
+        if e.metadata().is_ok_and(|m| could_be_bios(m.len())) {
             if let Ok(h) = md5_file(&p) {
                 idx.by_md5.entry(h).or_insert(p);
             }
@@ -828,17 +860,29 @@ pub fn check(
     systems: Option<&[String]>,
     layout: Option<&Profile>,
 ) -> Vec<ReqStatus> {
+    check_with(folder, systems, layout, &crate::progress::Silent)
+}
+
+/// [`check`], reporting progress. Stopping leaves the files not checked
+/// yet as missing.
+pub fn check_with(
+    folder: &Path,
+    systems: Option<&[String]>,
+    layout: Option<&Profile>,
+    rep: &dyn Reporter,
+) -> Vec<ReqStatus> {
     let mut cache: HashMap<PathBuf, FolderIndex> = HashMap::new();
-    let card_index = layout.map(|_| index_folder(folder));
+    // The whole card is only searched when a file isn't where it should be.
+    let mut card_index: Option<FolderIndex> = None;
+    let reqs = requirements_for(systems);
+    let total = reqs.len();
     let mut out = vec![];
-    for req in requirements_for(systems) {
+    for (i, req) in reqs.into_iter().enumerate() {
+        rep.progress(i, total, systems::name_of(req.system));
         let base = match (layout, systems::get(req.system)) {
             (Some(p), Some(s)) => folder.join(p.bios_dir(s)),
             _ => folder.to_path_buf(),
         };
-        let idx = cache
-            .entry(base.clone())
-            .or_insert_with(|| index_folder(&base));
         let mut files = vec![];
         for bf in req.files {
             let expected = base.join(layout.map_or(bf.name, |p| p.bios_file(bf.name)));
@@ -853,6 +897,9 @@ pub fn check(
                     }
                 }
             } else if layout.is_none() {
+                let idx = cache
+                    .entry(base.clone())
+                    .or_insert_with(|| index_folder(&base, rep));
                 let hit = bf
                     .md5
                     .iter()
@@ -868,9 +915,12 @@ pub fn check(
                     Some(p) => (FileState::Ok, Some(p)),
                     None => (FileState::Missing, None),
                 }
+            } else if bf.md5.is_empty() {
+                // Known only by its name: nothing to look for elsewhere.
+                (FileState::Missing, None)
             } else {
                 // On a card: is the file somewhere else on it?
-                let ci = card_index.as_ref().unwrap();
+                let ci = card_index.get_or_insert_with(|| index_folder(folder, rep));
                 match bf.md5.iter().find_map(|m| ci.by_md5.get(*m)) {
                     Some(p) => (FileState::Misplaced(p.clone()), Some(p.clone())),
                     None => (FileState::Missing, None),
@@ -1057,4 +1107,35 @@ pub fn install(
         }
     }
     rep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_sizes_are_sorted() {
+        assert!(BIOS_SIZES.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    /// On a card, a BIOS in the wrong folder is still found, and the games
+    /// around it aren't read to find it.
+    #[test]
+    fn card_check_finds_misplaced_files_by_size() {
+        let t = tempfile::tempdir().unwrap();
+        let card = t.path();
+        // A stand-in "BIOS" whose size matches a known one, so it gets
+        // fingerprinted; its MD5 won't match a real BIOS, so it's missing.
+        std::fs::create_dir_all(card.join("Roms/GB")).unwrap();
+        std::fs::write(card.join("Roms/GB/odd.bin"), vec![0u8; 512]).unwrap();
+        std::fs::write(card.join("Roms/GB/game.gb"), vec![1u8; 32769]).unwrap();
+        let onion = crate::profiles::get("onion").unwrap();
+        let st = check(card, Some(&["psx".into()]), Some(onion));
+        assert!(st
+            .iter()
+            .all(|s| s.files.iter().all(|f| f.state == FileState::Missing)));
+        let idx = index_folder(card, &crate::progress::Silent);
+        assert_eq!(idx.by_md5.len(), 1, "only the BIOS-sized file is read");
+        assert_eq!(idx.by_name.len(), 2);
+    }
 }

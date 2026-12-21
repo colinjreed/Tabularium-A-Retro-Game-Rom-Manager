@@ -307,6 +307,43 @@ fn disc_games_are_compressed_to_chd() {
     assert_eq!(h.state().data.trashed.len(), 1);
 }
 
+/// A task's notes about single games are a click away from its result.
+#[test]
+fn task_details_can_be_read() {
+    let _g = one_at_a_time();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = app_harness(Some(sample_library(tmp.path())), ThemeId::Standard);
+    h.state_mut().notify_err(
+        "Moved 38 games to the trash. You can restore them from Library > Trash. \
+         2 games couldn't be moved: see Details.",
+    );
+    h.state_mut().job_log = Some((
+        "Moving games to the trash".into(),
+        vec![
+            "Space Race (Europe): the file is open in another program".into(),
+            "Puzzle Quest (USA): permission denied".into(),
+        ],
+    ));
+    h.run();
+    h.get_by_label("Details").click();
+    h.run();
+    h.get_by_label("Moving games to the trash");
+    assert!(h
+        .query_by_label_contains("the file is open in another program")
+        .is_some());
+    if let Ok(dir) = std::env::var("TABULARIUM_SHOT_DIR") {
+        #[cfg(feature = "snapshots")]
+        h.render()
+            .unwrap()
+            .save(std::path::Path::new(&dir).join("details.png"))
+            .unwrap();
+        let _ = dir;
+    }
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().show_job_log);
+}
+
 /// Screenshots of each theme's library page, compared with the saved ones.
 /// Run `UPDATE_SNAPSHOTS=1 cargo test -p tabularium --features snapshots`
 /// to accept a change on purpose.

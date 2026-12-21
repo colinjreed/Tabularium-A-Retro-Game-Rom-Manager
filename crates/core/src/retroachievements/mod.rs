@@ -551,7 +551,7 @@ pub fn check_library(
     let rom_of: HashMap<i64, &Rom> = todo.iter().map(|r| (r.id, *r)).collect();
 
     let t = now();
-    lib.begin()?;
+    let tx = lib.batch()?;
     let write = (|| -> Result<()> {
         for (id, res) in &results {
             let rom = rom_of[id];
@@ -611,13 +611,9 @@ pub fn check_library(
         }
         Ok(())
     })();
-    match write {
-        Ok(()) => lib.commit()?,
-        Err(e) => {
-            let _ = lib.db.execute_batch("ROLLBACK");
-            return Err(e);
-        }
-    }
+    // An error drops the batch, which undoes the half-written results.
+    write?;
+    tx.commit()?;
     rep.progress(total, total, "Done");
     Ok(report)
 }

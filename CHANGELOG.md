@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.3.8
+
+### Fixed
+More fixes from the December code audit: things that gave wrong results,
+froze the window or kept problems out of sight.
+- **Checking BIOS files on an SD card no longer freezes the window.** It
+  runs in the background with a Stop button, and only reads files the size
+  of a known BIOS, so a card full of games is checked in moments.
+- **Games in a folder called "msx2" are filed as MSX2**, not MSX.
+- **Some PlayStation games got the wrong RetroAchievements fingerprint**
+  and showed "No achievements" when they have some. The check now reads
+  the game's start-up file the way RetroArch does.
+- **Copying to a nearly full card again works.** The free-space check used
+  to count games already on the card from the last copy, so a 64 GB card
+  holding 50 GB of the collection was refused for lack of room.
+- **Problems with single games are no longer hidden.** After a task, a
+  *Details* button beside its result lists every game that couldn't be
+  handled and why. Moving games to the Trash from Tidy up says how many
+  couldn't be moved, and saving a genre, bringing back list ratings and
+  deleting an SD card setup now say when they fail.
+- **If a task crashes, the message says why**, so it can be reported.
+- **Changes to the library can't be left half done.** If something goes
+  wrong part way through saving a batch of changes (play history, genres,
+  ratings, achievements, an import), the whole batch is undone cleanly
+  instead of blocking later changes.
+- **Fewer "database is locked" errors.** The library's database now lets
+  the window read while a background task writes.
+- **One unreadable setting no longer resets all your settings.** A theme
+  from a newer version falls back to Standard, and if something else can't
+  be read your library, recent libraries and devices are still kept.
+- **Your choices on the Artwork, Import, Copy and Tidy up pages are
+  remembered** when you quit (turning on ScreenScraper, for example).
+  *Try it first* and *ignore free space* still reset each time.
+- **ScreenScraper uses less of your daily allowance.** A game whose lookup
+  fails is asked about once per run, not again for every kind of image.
+- **An error page from ScreenScraper is no longer saved as artwork**: only
+  real pictures are kept, and the game is tried again next time.
+- **A playlist (.m3u) or cue sheet that points to itself** no longer hangs
+  the import or the achievements check; it's reported as a problem.
+- **Dreamcast .gdi files with extra spaces between columns** are read
+  correctly, instead of each track becoming its own "game". The import,
+  CHD and achievements code now read sheet lines the same way.
+- **Checking achievements for zipped games uses far less memory.** Most
+  are fingerprinted as they're unzipped, and only two big ones (such as DS
+  games) are held in memory at a time.
+- **A cut-short download of a name or genre list** is no longer kept as an
+  empty list for one to two months; it's tried again next time.
+- **More GameCube boot ROM (IPL) dumps are recognised**: all three
+  revisions for each region. US and Japanese consoles share the same ones.
+
 ## 0.3.7
 
 ### Fixed

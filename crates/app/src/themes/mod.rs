@@ -16,8 +16,6 @@ pub use extras::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeId {
-    #[default]
-    Standard,
     GameBoy,
     Nes,
     Commodore64,
@@ -27,6 +25,11 @@ pub enum ThemeId {
     AtomicPurple,
     GameCube,
     Cyberpunk,
+    /// Also used for a theme this version doesn't know (one from a newer
+    /// version, or one that was renamed). Serde needs that one last.
+    #[default]
+    #[serde(other)]
+    Standard,
 }
 
 impl ThemeId {

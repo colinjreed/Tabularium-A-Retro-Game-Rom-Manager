@@ -182,7 +182,7 @@ pub fn read_card(
             index.entry((r.system.clone(), base)).or_default().push(r);
         }
     }
-    lib.begin()?;
+    let tx = lib.batch()?;
     for e in &entries {
         let Some(sys) = folder_system.get(&e.folder.to_lowercase()).copied() else {
             continue;
@@ -201,7 +201,7 @@ pub fn read_card(
             }
         }
     }
-    lib.commit()?;
+    tx.commit()?;
     rep.log(format!(
         "Play history: {} on the card, {} updated in the library.",
         crate::count(report.found, "game", "games"),

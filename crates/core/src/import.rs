@@ -88,7 +88,7 @@ pub fn import(
     } else {
         200
     };
-    lib.begin()?;
+    let mut tx = lib.batch()?;
     for (i, rs) in found.sets.into_iter().enumerate() {
         if rep.cancelled() {
             out.cancelled = true;
@@ -109,8 +109,7 @@ pub fn import(
             }
             out.unknown.push(rs);
             if (i + 1) % batch == 0 {
-                lib.commit()?;
-                lib.begin()?;
+                tx.checkpoint()?;
             }
             continue;
         };
@@ -138,11 +137,10 @@ pub fn import(
             }
         }
         if (i + 1) % batch == 0 {
-            lib.commit()?;
-            lib.begin()?;
+            tx.checkpoint()?;
         }
     }
-    lib.commit()?;
+    tx.commit()?;
     if let (Some(fetch), false) = (&opts.fetch, opts.dry_run) {
         crate::metadata::enrich(lib, fetch, rep)?;
     }

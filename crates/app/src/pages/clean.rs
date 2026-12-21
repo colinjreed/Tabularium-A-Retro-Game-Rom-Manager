@@ -1609,7 +1609,7 @@ impl RomApp {
                 Err(e) => return JobOutput::Error(e.to_string()),
             };
             let total = results.len();
-            let (mut n, mut changed) = (0, 0);
+            let (mut n, mut changed, mut failed) = (0, 0, 0);
             for (i, r) in results.iter().enumerate() {
                 if rep.cancelled() {
                     break;
@@ -1637,10 +1637,17 @@ impl RomApp {
                 };
                 match lib.trash(&current, &r.reason) {
                     Ok(()) => n += 1,
-                    Err(e) => rep.log(format!("{}: {e}", r.rom.stem)),
+                    Err(e) => {
+                        failed += 1;
+                        rep.log(format!("{}: {e}", r.rom.stem));
+                    }
                 }
             }
-            JobOutput::Trashed { moved: n, changed }
+            JobOutput::Trashed {
+                moved: n,
+                changed,
+                failed,
+            }
         }));
     }
 

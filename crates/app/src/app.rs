@@ -99,6 +99,11 @@ pub struct RomApp {
     pub notice: Option<(String, bool)>,
     /// The last genre lookup's per-system results, shown until closed.
     pub genre_report: Option<tabularium_core::metadata::GenreReport>,
+    /// What the last task noted about single files (title, lines), offered
+    /// as "Details" beside its result.
+    pub job_log: Option<(String, Vec<String>)>,
+    /// The Details window is open.
+    pub show_job_log: bool,
     pub view: LibraryView,
     pub import: pages::import::ImportPage,
     pub clean: pages::clean::CleanPage,
@@ -155,6 +160,8 @@ impl RomApp {
             job: None,
             notice: None,
             genre_report: None,
+            job_log: None,
+            show_job_log: false,
             view: LibraryView::default(),
             import: Default::default(),
             clean: Default::default(),
@@ -163,6 +170,7 @@ impl RomApp {
             cards: Default::default(),
             new_library_name: "ROM Library".into(),
         };
+        app.apply_choices();
         if let Some(p) = open_path
             .filter(|p| Library::is_library(p))
             .or_else(|| app.settings.library.clone())
@@ -176,6 +184,65 @@ impl RomApp {
             app.boot = themes::Boot::new(app.settings.theme, roms, app.data.stats.len());
         }
         app
+    }
+
+    /// Put the pages' saved choices back (at start-up).
+    fn apply_choices(&mut self) {
+        let s = &self.settings;
+        let a = &mut self.artwork;
+        a.libretro = s.artwork.libretro;
+        a.screenscraper = s.artwork.screenscraper;
+        a.screenscraper_first = s.artwork.screenscraper_first;
+        a.kinds = s.artwork.kinds.clone();
+        a.stand_ins = s.artwork.stand_ins;
+        a.retry_stand_ins = s.artwork.retry_stand_ins;
+        let i = &mut self.import;
+        i.move_files = s.import.move_files;
+        i.keep_unknown = s.import.keep_unknown;
+        i.official_names = s.import.official_names;
+        i.strip_numbers = s.import.strip_numbers;
+        let c = &mut self.cards.export_opts;
+        c.sync = s.copy.sync;
+        c.art = s.copy.art;
+        c.bios = s.copy.bios;
+        c.read_history = s.copy.read_history;
+        c.backup_saves = s.copy.backup_saves;
+        self.clean.spec = s.tidy.spec.clone();
+        self.clean.systems = s.tidy.systems.clone();
+        self.clean.chd_skip = s.tidy.chd_skip.clone();
+    }
+
+    /// Note the pages' choices in the settings, to be saved.
+    pub fn keep_choices(&mut self) {
+        let a = &self.artwork;
+        self.settings.artwork = crate::settings::ArtworkChoices {
+            libretro: a.libretro,
+            screenscraper: a.screenscraper,
+            screenscraper_first: a.screenscraper_first,
+            kinds: a.kinds.clone(),
+            stand_ins: a.stand_ins,
+            retry_stand_ins: a.retry_stand_ins,
+        };
+        let i = &self.import;
+        self.settings.import = crate::settings::ImportChoices {
+            move_files: i.move_files,
+            keep_unknown: i.keep_unknown,
+            official_names: i.official_names,
+            strip_numbers: i.strip_numbers,
+        };
+        let c = &self.cards.export_opts;
+        self.settings.copy = crate::settings::CopyChoices {
+            sync: c.sync,
+            art: c.art,
+            bios: c.bios,
+            read_history: c.read_history,
+            backup_saves: c.backup_saves,
+        };
+        self.settings.tidy = crate::settings::TidyChoices {
+            spec: self.clean.spec.clone(),
+            systems: self.clean.systems.clone(),
+            chd_skip: self.clean.chd_skip.clone(),
+        };
     }
 
     pub fn open_library(&mut self, path: PathBuf) {
@@ -295,6 +362,9 @@ impl RomApp {
             return;
         }
         let out = job.take_output();
+        let log = job.take_log();
+        self.job_log = (!log.is_empty()).then(|| (job.title.clone(), log));
+        self.show_job_log = false;
         self.job = None;
         match out {
             Some(JobOutput::Import { report, dry_run }) => {
@@ -325,12 +395,16 @@ impl RomApp {
                     ));
                 }
             }
-            Some(JobOutput::Trashed { moved, changed }) => {
+            Some(JobOutput::Trashed {
+                moved,
+                changed,
+                failed,
+            }) => {
                 self.reload();
                 self.clean.results = None;
                 let mut msg = format!(
                     "Moved {} to the trash. You can restore {} from Library > Trash.",
-                    crate::widgets::count(moved, "ROM", "ROMs"),
+                    crate::widgets::count(moved, "game", "games"),
                     crate::widgets::agree(moved, "it", "them")
                 );
                 if changed > 0 {
@@ -339,7 +413,15 @@ impl RomApp {
                          press Find what could go again to check them."
                     );
                 }
-                self.notify(msg);
+                if failed > 0 {
+                    msg += &format!(
+                        " {} couldn't be moved: see Details.",
+                        crate::widgets::count(failed, "game", "games")
+                    );
+                    self.notify_err(msg);
+                } else {
+                    self.notify(msg);
+                }
             }
             Some(JobOutput::Export {
                 report,
@@ -610,6 +692,11 @@ impl RomApp {
                 self.bios.import_result = Some(r);
                 self.bios.lib_status = None;
             }
+            Some(JobOutput::BiosCard {
+                dir,
+                profile,
+                statuses,
+            }) => self.bios.card = Some((dir, profile, statuses)),
             Some(JobOutput::Error(e)) => self.notify_err(e),
             None => {}
         }
@@ -742,6 +829,18 @@ impl RomApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("×").clicked() {
                         self.notice = None;
+                    }
+                    if let Some((_, lines)) = &self.job_log {
+                        if ui
+                            .small_button("Details")
+                            .on_hover_text(format!(
+                                "{} about single games",
+                                widgets::count(lines.len(), "note", "notes")
+                            ))
+                            .clicked()
+                        {
+                            self.show_job_log = true;
+                        }
                     }
                 });
             });
@@ -992,6 +1091,47 @@ impl RomApp {
         }
     }
 
+    /// The last task's notes about single games: errors, skipped files.
+    fn job_log_dialog(&mut self, ui: &mut Ui) {
+        if !self.show_job_log {
+            return;
+        }
+        let Some((title, lines)) = &self.job_log else {
+            self.show_job_log = false;
+            return;
+        };
+        let mut close = false;
+        egui::Modal::new(egui::Id::unique("job-log")).show(ui.ctx(), |ui| {
+            ui.set_max_width(640.0);
+            ui.heading(title);
+            ui.label(
+                RichText::new(format!(
+                    "{} from this task.",
+                    widgets::count(lines.len(), "note", "notes")
+                ))
+                .weak(),
+            );
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for l in lines {
+                        ui.label(l);
+                    }
+                });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Copy").clicked() {
+                    ui.ctx().copy_text(lines.join("\n"));
+                }
+                close = ui.button("Close").clicked();
+            });
+        });
+        if close {
+            self.show_job_log = false;
+        }
+    }
+
     fn empty_trash_dialog(&mut self, ui: &mut Ui) {
         if !self.clean.confirm_empty_trash {
             return;
@@ -1096,6 +1236,7 @@ impl eframe::App for RomApp {
             });
         self.empty_trash_dialog(ui);
         self.genre_report_dialog(ui);
+        self.job_log_dialog(ui);
         if self.settings.animations {
             themes::paint_motion(ui.ctx(), self.settings.crt_effect);
         }
@@ -1119,6 +1260,7 @@ impl eframe::App for RomApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.keep_choices();
         self.settings.save(storage);
     }
 }
