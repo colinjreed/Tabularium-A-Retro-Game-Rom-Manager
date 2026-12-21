@@ -655,7 +655,7 @@ pub fn ratings_for(lib: &Library, chip: &str) -> Result<HashMap<i64, Rated>> {
 
 /// Rate games by hand (None clears the rating). Hand ratings beat lists.
 pub fn set_rating(lib: &Library, ids: &[i64], chip: &str, rating: Option<Rating>) -> Result<()> {
-    lib.begin()?;
+    let tx = lib.batch()?;
     for id in ids {
         match rating {
             Some(r) => lib.db.execute(
@@ -668,7 +668,7 @@ pub fn set_rating(lib: &Library, ids: &[i64], chip: &str, rating: Option<Rating>
             )?,
         };
     }
-    lib.commit()
+    tx.commit()
 }
 
 /// What a device makes of a game.
@@ -1024,7 +1024,7 @@ pub fn apply_lists(lib: &Library) -> Result<ApplyReport> {
             by_key.entry(r.key.clone()).or_default().push(r);
         }
     }
-    lib.begin()?;
+    let tx = lib.batch()?;
     lib.db
         .execute("DELETE FROM rom_compat WHERE source LIKE 'list:%'", [])?;
     let mut games = std::collections::HashSet::new();
@@ -1079,7 +1079,7 @@ pub fn apply_lists(lib: &Library) -> Result<ApplyReport> {
             }
         }
     }
-    lib.commit()?;
+    tx.commit()?;
     report.games = games.len();
     Ok(report)
 }

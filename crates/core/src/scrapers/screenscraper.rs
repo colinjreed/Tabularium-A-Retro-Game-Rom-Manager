@@ -19,6 +19,7 @@ const API: &str = "https://api.screenscraper.fr/api2/jeuInfos.php";
 const REGION_ORDER: &[&str] = &["us", "wor", "eu", "uk", "ss", "jp", "cus"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Credentials {
     pub dev_id: String,
     pub dev_password: String,
@@ -128,6 +129,9 @@ pub struct ScreenScraper {
     min_interval: Duration,
     last: Option<Instant>,
     games: HashMap<i64, Option<serde_json::Value>>,
+    /// Games whose lookup failed this run, with why: not asked again for
+    /// each kind of image, which would use up the daily allowance.
+    failed: HashMap<i64, String>,
 }
 
 impl ScreenScraper {
@@ -146,6 +150,7 @@ impl ScreenScraper {
             min_interval: Duration::from_millis(1100),
             last: None,
             games: HashMap::new(),
+            failed: HashMap::new(),
         })
     }
 
@@ -186,6 +191,9 @@ impl ScreenScraper {
         if let Some(g) = self.games.get(&rom.id) {
             return Ok(g.clone());
         }
+        if let Some(why) = self.failed.get(&rom.id) {
+            return Err(ScrapeError::Skip(why.clone()));
+        }
         if let Some(last) = self.last {
             let wait = self.min_interval.saturating_sub(last.elapsed());
             std::thread::sleep(wait);
@@ -203,7 +211,10 @@ impl ScreenScraper {
                     "ScreenScraper quota or availability problem (HTTP {c}); try again later."
                 )))
             }
-            Err(e) => return Err(ScrapeError::Skip(e.to_string())),
+            Err(e) => {
+                self.failed.insert(rom.id, e.to_string());
+                return Err(ScrapeError::Skip(e.to_string()));
+            }
         };
         // "Not found" is answered with plain text, which isn't JSON.
         let game = body
@@ -237,7 +248,7 @@ impl Scraper for ScreenScraper {
         let Some(url) = pick_media(&medias, kind) else {
             return Ok(None);
         };
-        (self.fetch)(&url).map_err(|e| ScrapeError::Skip(e.to_string()))
+        picture((self.fetch)(&url))
     }
 
     fn genre(&self, rom: &Rom) -> Option<String> {
@@ -263,9 +274,18 @@ impl Scraper for ScreenScraper {
             "ss" => "screenshot",
             _ => "mix image",
         };
-        Ok((self.fetch)(&url)
-            .map_err(|e| ScrapeError::Skip(e.to_string()))?
-            .map(|d| (d, what)))
+        Ok(picture((self.fetch)(&url))?.map(|d| (d, what)))
+    }
+}
+
+/// A downloaded image, refused if what came back isn't a picture (an error
+/// page, say), so it isn't saved as the game's art and is tried again later.
+fn picture(got: Result<Option<Vec<u8>>, HttpError>) -> Result<Option<Vec<u8>>, ScrapeError> {
+    match got.map_err(|e| ScrapeError::Skip(e.to_string()))? {
+        Some(d) if !super::is_image(&d) => Err(ScrapeError::Skip(
+            "ScreenScraper sent something that isn't a picture".into(),
+        )),
+        other => Ok(other),
     }
 }
 

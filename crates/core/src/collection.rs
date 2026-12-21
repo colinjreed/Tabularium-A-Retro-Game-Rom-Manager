@@ -510,6 +510,18 @@ fn free_space(path: &Path) -> Option<u64> {
     fs4::available_space(path).ok()
 }
 
+/// Bytes taken on the card by the files an earlier copy of this collection
+/// put there (from the card's own list of them).
+fn already_on_card(dest: &Path, previous: &BTreeSet<String>) -> u64 {
+    previous
+        .iter()
+        .filter_map(|rel| inside_card(dest, rel))
+        .filter_map(|p| fs::metadata(p).ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+
 struct Writer<'a> {
     dest: &'a Path,
     dry_run: bool,
@@ -678,9 +690,22 @@ pub fn export(
     if !opts.dry_run {
         fs::create_dir_all(dest)?;
     }
+    let manifest_path = dest.join(MANIFEST_DIR).join(format!("{}.json", col.name));
+    let old_manifest = dest
+        .join(OLD_MANIFEST_DIR)
+        .join(format!("{}.json", col.name));
+    let previous: BTreeSet<String> = fs::read(&manifest_path)
+        .or_else(|_| fs::read(&old_manifest))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| serde_json::from_value(v["files"].clone()).ok())
+        .unwrap_or_default();
+
     if !opts.dry_run && !opts.ignore_free_space {
         if let Some(free) = free_space(dest) {
-            let need = sel.size();
+            // What this card already holds from an earlier copy is either
+            // kept as it is or overwritten in place, so it needs no new room.
+            let need = sel.size().saturating_sub(already_on_card(dest, &previous));
             if need > free {
                 return Err(Error::Other(format!(
                     "This collection needs {} but the destination has {} free. Set a size limit on the collection.",
@@ -861,17 +886,6 @@ pub fn export(
         );
     }
 
-    let manifest_path = dest.join(MANIFEST_DIR).join(format!("{}.json", col.name));
-    let old_manifest = dest
-        .join(OLD_MANIFEST_DIR)
-        .join(format!("{}.json", col.name));
-    let previous: BTreeSet<String> = fs::read(&manifest_path)
-        .or_else(|_| fs::read(&old_manifest))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v| serde_json::from_value(v["files"].clone()).ok())
-        .unwrap_or_default();
-
     if opts.sync && !w.report.cancelled && !previous.is_empty() {
         let stale: Vec<String> = previous.difference(&w.written).cloned().collect();
         let mut by_dir: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -943,4 +957,32 @@ pub fn export(
     w.report.warnings.extend(warnings);
     rep.progress(total, total, "Done");
     Ok(w.report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Re-copying to a nearly full card: files already there from the last
+    /// copy count as room already taken by this collection.
+    #[test]
+    fn files_from_the_last_copy_count_as_on_the_card() {
+        let t = tempfile::tempdir().unwrap();
+        let card = t.path().join("card");
+        fs::create_dir_all(card.join("Roms/GB")).unwrap();
+        fs::write(card.join("Roms/GB/a.gb"), vec![0u8; 1000]).unwrap();
+        fs::write(card.join("Roms/GB/b.gb"), vec![0u8; 500]).unwrap();
+        // Outside the card, and a file no longer there: neither counts.
+        fs::write(t.path().join("elsewhere.gb"), vec![0u8; 9000]).unwrap();
+        let previous: BTreeSet<String> = [
+            "Roms/GB/a.gb",
+            "Roms/GB/b.gb",
+            "Roms/GB/gone.gb",
+            "../elsewhere.gb",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(already_on_card(&card, &previous), 1500);
+    }
 }

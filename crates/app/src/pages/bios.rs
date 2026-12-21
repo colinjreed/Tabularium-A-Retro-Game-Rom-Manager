@@ -251,9 +251,32 @@ impl RomApp {
                 "Check",
             ) {
                 self.settings.last_card_folder = Some(card_dir.clone());
-                let p = profiles::get(&self.bios.card_profile).unwrap();
-                let st = bios::check(&card_dir, Some(&my_systems), Some(p));
-                self.bios.card = Some((card_dir, p.id.to_string(), st));
+                if self.busy() {
+                    self.notify_err(
+                        "Wait for the current task to finish (or stop it) before checking a card.",
+                    );
+                } else {
+                    // Looking through a big card takes a while: do it in the
+                    // background so the window keeps working.
+                    let p = profiles::get(&self.bios.card_profile).unwrap();
+                    let profile = p.id.to_string();
+                    self.job = Some(Job::spawn(
+                        "Checking the card's BIOS files",
+                        ui.ctx(),
+                        move |rep| {
+                            let st = bios::check_with(&card_dir, Some(&my_systems), Some(p), rep);
+                            if rep.cancelled() {
+                                JobOutput::Error("Stopped checking the card.".into())
+                            } else {
+                                JobOutput::BiosCard {
+                                    dir: card_dir,
+                                    profile,
+                                    statuses: st,
+                                }
+                            }
+                        },
+                    ));
+                }
             }
             if let Some((dir, prof, st)) = &self.bios.card {
                 let p = profiles::get(prof).unwrap();

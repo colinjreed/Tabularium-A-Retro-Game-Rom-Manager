@@ -830,10 +830,11 @@ impl RomApp {
             self.rate(ids, chip, r);
             if r.is_none() {
                 // Bring list ratings back for these games.
-                if let Some(lib) = &self.lib {
-                    let _ = compat::apply_lists(lib);
-                }
+                let res = self.lib.as_ref().map(compat::apply_lists);
                 self.reload();
+                if let Some(Err(e)) = res {
+                    self.notify_err(format!("Couldn't bring back the lists' ratings: {e}"));
+                }
             }
         }
     }
@@ -1257,11 +1258,12 @@ impl RomApp {
                 let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let dirty = t.trim() != rom.genre.clone().unwrap_or_default();
                 if dirty && (ui.small_button("Save").clicked() || enter) {
-                    if let Some(lib) = &self.lib {
-                        let _ = lib.set_genre(rom.id, Some(&t));
-                    }
+                    let res = self.lib.as_ref().map(|lib| lib.set_genre(rom.id, Some(&t)));
                     self.view.genre_text = None;
                     self.reload();
+                    if let Some(Err(e)) = res {
+                        self.notify_err(format!("Couldn't save the genre: {e}"));
+                    }
                 }
             });
         }

@@ -362,7 +362,11 @@ impl Library {
             return Err(Error::NoLibrary(root));
         }
         let db = Connection::open(root.join("library.db"))?;
-        db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
+        // WAL lets the window read while a background job writes, instead
+        // of waiting and then failing with "database is locked".
+        db.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;",
+        )?;
         db.execute_batch(SCHEMA)?;
         // Added in 0.3: full names for arcade sets (from the MAME/FBNeo lists).
         // Columns added in later versions; older libraries are upgraded in place.
@@ -1508,14 +1512,47 @@ impl Library {
         Ok(old_id)
     }
 
-    pub fn begin(&self) -> Result<()> {
+    /// Start a batch of changes, saved together by [`Batch::commit`]. If
+    /// anything goes wrong first, dropping the batch undoes all of it, so a
+    /// failure can't leave the database half changed or a change left open.
+    pub fn batch(&self) -> Result<Batch<'_>> {
         self.db.execute_batch("BEGIN")?;
+        Ok(Batch {
+            db: &self.db,
+            open: true,
+        })
+    }
+}
+
+/// Changes being made together; see [`Library::batch`].
+pub struct Batch<'a> {
+    db: &'a Connection,
+    open: bool,
+}
+
+impl Batch<'_> {
+    /// Save the changes so far.
+    pub fn commit(mut self) -> Result<()> {
+        self.db.execute_batch("COMMIT")?;
+        self.open = false;
         Ok(())
     }
 
-    pub fn commit(&self) -> Result<()> {
+    /// Save the changes so far and carry on in a new batch.
+    pub fn checkpoint(&mut self) -> Result<()> {
         self.db.execute_batch("COMMIT")?;
+        self.open = false;
+        self.db.execute_batch("BEGIN")?;
+        self.open = true;
         Ok(())
+    }
+}
+
+impl Drop for Batch<'_> {
+    fn drop(&mut self) {
+        if self.open {
+            let _ = self.db.execute_batch("ROLLBACK");
+        }
     }
 }
 
@@ -1526,6 +1563,43 @@ mod tests {
     fn write(p: &Path, data: &[u8]) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, data).unwrap();
+    }
+
+    /// A batch that fails part way is undone, and the next one works.
+    #[test]
+    fn a_failed_batch_is_undone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::create(&tmp.path().join("lib")).unwrap();
+        let mode: String = lib
+            .db
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode.to_lowercase(), "wal");
+        let count = |lib: &Library| -> i64 {
+            lib.db
+                .query_row("SELECT COUNT(*) FROM compat_lists", [], |r| r.get(0))
+                .unwrap()
+        };
+        let add = |lib: &Library, name: &str| {
+            lib.db
+                .execute(
+                    "INSERT INTO compat_lists VALUES (?1, NULL, NULL, '', 0)",
+                    [name],
+                )
+                .unwrap();
+        };
+        let failing = || -> Result<()> {
+            let tx = lib.batch()?;
+            add(&lib, "half");
+            Err(Error::Other("went wrong".into()))?;
+            tx.commit()
+        };
+        assert!(failing().is_err());
+        assert_eq!(count(&lib), 0);
+        let tx = lib.batch().unwrap();
+        add(&lib, "whole");
+        tx.commit().unwrap();
+        assert_eq!(count(&lib), 1);
     }
 
     // Audit item 13: a move that fails for any reason other than crossing

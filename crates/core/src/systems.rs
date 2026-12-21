@@ -536,7 +536,7 @@ pub static SYSTEMS: &[System] = &[
         Some("Microsoft - MSX"),
         &["mx1"],
         &["rom", "dsk", "mx2", "zip", "7z"],
-        &["msx", "msx1", "msx2"],
+        &["msx", "msx1"],
         "msx",
         "msx1",
         "MSX",
@@ -2423,10 +2423,13 @@ impl System {
 /// (Super Nintendo / Super Famicom, Genesis / Mega Drive, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum NameRegion {
+    Europe = 1,
+    Japan = 2,
+    /// Also used for a choice this version doesn't know. (Serde needs
+    /// that one last.)
     #[default]
-    Us,
-    Europe,
-    Japan,
+    #[serde(other)]
+    Us = 0,
 }
 
 static NAME_REGION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -2669,5 +2672,31 @@ mod tests {
         assert!(from_folder_name("Downloads").is_none());
         assert_eq!(by_unique_ext("GBA").unwrap().id, "gba");
         assert!(by_unique_ext("bin").is_none());
+        assert_eq!(from_folder_name("msx2").unwrap().id, "msx2");
+    }
+
+    /// A folder named after a system (its id, or its folder on a firmware)
+    /// is filed under that system, not one listed before it.
+    #[test]
+    fn own_folder_names_map_back() {
+        let folders = |s: &System| [s.id, s.es, s.batocera, s.onion, s.nextui];
+        let mut wrong = vec![];
+        for s in SYSTEMS {
+            for (i, n) in folders(s).into_iter().enumerate() {
+                // Some firmware share one folder between systems (Onion
+                // keeps Neo Geo Pocket and its Color model together).
+                if SYSTEMS
+                    .iter()
+                    .any(|o| o.id != s.id && folders(o)[i].eq_ignore_ascii_case(n))
+                {
+                    continue;
+                }
+                let got = from_folder_name(n).map(|g| g.id);
+                if got != Some(s.id) {
+                    wrong.push(format!("{n} ({}) -> {got:?}", s.id));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

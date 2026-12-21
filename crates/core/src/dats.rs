@@ -112,12 +112,16 @@ impl Dats {
             }
         }
         match (self.fetch)(&url) {
-            Ok(Some(body)) => {
-                let map = parse_dat(&String::from_utf8_lossy(&body));
-                let _ = fs::create_dir_all(&self.cache);
-                let _ = fs::write(&path, serde_json::to_vec(&map).unwrap());
-                Some(map)
-            }
+            // An empty list means the download was cut short or wasn't the
+            // list at all: it isn't saved, so the next run tries again.
+            Ok(Some(body)) => match parse_dat(&String::from_utf8_lossy(&body)) {
+                map if map.is_empty() => cached(),
+                map => {
+                    let _ = fs::create_dir_all(&self.cache);
+                    let _ = fs::write(&path, serde_json::to_vec(&map).unwrap());
+                    Some(map)
+                }
+            },
             _ => cached(), // offline: use a stale copy if there is one
         }
     }
@@ -253,6 +257,26 @@ game (
         let m = parse_dat(dat);
         assert_eq!(m["f9394e97"], "Sonic The Hedgehog (USA, Europe)");
         assert_eq!(m["1d01f999"], "Addams Family, The (World)");
+    }
+
+    /// A download that doesn't hold the list (cut short, or an error
+    /// page) isn't kept, so the next look tries again.
+    #[test]
+    fn empty_downloads_are_not_cached() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let t = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let fetch: Fetcher = Arc::new(move |_: &str| {
+            c.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(b"<html>try later</html>".to_vec()))
+        });
+        let dats = Dats::new(t.path().to_path_buf(), fetch);
+        assert!(dats.load("gb").is_none_or(|m| m.is_empty()));
+        assert!(!t.path().join("no-intro/gb.json").exists());
+        dats.load("gb");
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 
     #[test]

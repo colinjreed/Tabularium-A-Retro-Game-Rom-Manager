@@ -125,31 +125,9 @@ cargo test -p tabularium --features snapshots --locked   # needs mesa-vulkan-dri
 ## Open work
 
 The code audit of Dec 16, 2026 found 42 problems. Items 1–8 are fixed (PR #59,
-in 0.3.5), and items 9–15, 19 and 34–36 in 0.3.7. The rest are listed here so
-the list survives. Line numbers were right on Dec 16; check them again
-before fixing.
-
-### Wrong results, freezes, hidden errors
-
-- 16. The BIOS SD-card check freezes the window.
-- 17. MSX lists "msx2" (`systems.rs`).
-- 18. PS1 RA hashing compares `&head[..7] == b"PS-X EXE"` (8 bytes), which is
-  never true. rcheevos compares 7 bytes with `b"PS-X EX"`.
-- 20. The re-sync space check counts files already on the card.
-- 21. Per-file errors are never shown.
-- 22. A job that panics loses its message.
-- 23. Bare begin/commit helpers can leave transactions half done.
-- 24. No WAL mode, so "database is locked".
-- 25. One bad setting resets all settings.
-- 26. Artwork/import/export/Tidy options aren't saved.
-- 27. ScreenScraper failures aren't remembered (about 18 requests each).
-- 28. ScreenScraper's non-image replies are saved as art.
-- 29. A `.m3u`/`.cue` that refers to itself recurses forever.
-- 30. A `.gdi` with extra spaces is misread (`detect.rs`); the three cue/gdi
-  readers disagree.
-- 31. Zips are loaded whole into memory, in parallel, for RA.
-- 32. Empty downloaded lists are cached for 30–60 days.
-- 33. The GameCube JP IPL has the USA MD5 (`bios.rs`).
+in 0.3.5), items 9–15, 19 and 34–36 in 0.3.7, and items 16–18 and 20–33 in
+0.3.8. The rest are listed here so the list survives. Line numbers were right
+on Dec 16; check them again before fixing.
 
 ### Build, release, security
 
@@ -172,5 +150,7 @@ before fixing.
 - The README screenshots in `docs/screenshots` still show the look from
   before the Dec 2026 design changes (PRs #62 and #63). Remake them with the
   `readme_screenshots` test and a demo library (see CONTRIBUTING).
-- The owner chooses which audit items come next. The suggested order is
-  the quick wins from 16–33.
+- The owner chooses which audit items come next. Left: 37–42 (37 and 41
+  need the owner first) and the tidiness items in the audit's Part 4.
+- Item 30 was fixed by sharing one line reader (`chd::toc::tokens` and
+  `cue_file_name`); the three cue/gdi parsers are still separate.

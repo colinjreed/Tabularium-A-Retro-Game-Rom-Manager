@@ -640,11 +640,16 @@ fn screenscraper_queries_once_per_rom() {
                     br#"{"response":{"jeu":{"medias":[
                 {"type":"box-2D","region":"jp","url":"https://m/jbox"},
                 {"type":"box-2D","region":"us","url":"https://m/box"},
-                {"type":"ss","region":"wor","url":"https://m/ss"}]}}}"#
+                {"type":"ss","region":"wor","url":"https://m/ss"},
+                {"type":"sstitle","region":"wor","url":"https://m/error-page"}]}}}"#
                         .to_vec(),
                 ))
+            } else if url.contains("error-page") {
+                Ok(Some(b"Erreur : fichier introuvable".to_vec()))
             } else {
-                Ok(Some(format!("IMG {url}").into_bytes()))
+                Ok(Some(
+                    [b"\x89PNG\r\n\x1a\n".as_slice(), url.as_bytes()].concat(),
+                ))
             }
         },
     );
@@ -680,15 +685,21 @@ fn screenscraper_queries_once_per_rom() {
         ..Default::default()
     };
     let gb = systems::get("gb").unwrap();
+    let png = |url: &str| [b"\x89PNG\r\n\x1a\n".as_slice(), url.as_bytes()].concat();
     assert_eq!(
         ss.fetch(&rom, gb, "boxart").unwrap().unwrap(),
-        b"IMG https://m/box"
+        png("https://m/box")
     );
     assert_eq!(
         ss.fetch(&rom, gb, "snap").unwrap().unwrap(),
-        b"IMG https://m/ss"
+        png("https://m/ss")
     );
     assert!(ss.fetch(&rom, gb, "wheel").unwrap().is_none());
+    // An error page in place of a picture isn't taken as the art.
+    assert!(matches!(
+        ss.fetch(&rom, gb, "title"),
+        Err(ScrapeError::Skip(_))
+    ));
     let calls = calls.lock().unwrap();
     let api: Vec<&String> = calls.iter().filter(|c| c.contains("jeuInfos")).collect();
     assert_eq!(api.len(), 1);
@@ -699,6 +710,42 @@ fn screenscraper_queries_once_per_rom() {
     );
     assert!(ScreenScraper::new(Credentials::default(), Arc::new(|_: &str| Ok(None))).is_err());
     assert_eq!(pick_media(&[], "boxart"), None);
+}
+
+/// A game whose lookup fails is asked about once per run, not again for
+/// each kind of image.
+#[test]
+fn screenscraper_remembers_failed_lookups() {
+    let calls = Arc::new(Mutex::new(0));
+    let c2 = calls.clone();
+    let fetch: Fetcher = Arc::new(
+        move |_: &str| -> std::result::Result<Option<Vec<u8>>, HttpError> {
+            *c2.lock().unwrap() += 1;
+            Err(HttpError::Status(500))
+        },
+    );
+    let creds = Credentials {
+        dev_id: "d".into(),
+        dev_password: "p".into(),
+        ..Default::default()
+    };
+    let mut ss = ScreenScraper::new(creds, fetch)
+        .unwrap()
+        .with_interval(std::time::Duration::ZERO);
+    let rom = tabularium_core::library::Rom {
+        id: 7,
+        system: "gb".into(),
+        stem: "Tetris (World)".into(),
+        crc: Some("46df91ad".into()),
+        total_size: 32768,
+        ..Default::default()
+    };
+    let gb = systems::get("gb").unwrap();
+    for kind in ["boxart", "snap", "title", "mix", "wheel"] {
+        assert!(ss.fetch(&rom, gb, kind).is_err());
+    }
+    assert!(ss.stand_in_cover(&rom, gb).is_err());
+    assert_eq!(*calls.lock().unwrap(), 1);
 }
 
 #[test]

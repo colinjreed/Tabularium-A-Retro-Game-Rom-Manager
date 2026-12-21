@@ -82,8 +82,9 @@ fn load_or_fetch(
             }
         }
     }
-    if !any {
-        // Offline: fall back to a stale cache if there is one.
+    if !any || map.is_empty() {
+        // Offline, or a download cut short: fall back to a stale cache if
+        // there is one, and don't save an empty list for weeks.
         return fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok());
@@ -298,9 +299,26 @@ fn genre_url(system: &str) -> Option<String> {
     Some(format!("{DB}/metadat/genre/{enc}.dat"))
 }
 
+/// Lists that can come back empty from a bad download.
+trait IsEmpty {
+    fn is_empty(&self) -> bool;
+}
+
+impl<K, V> IsEmpty for HashMap<K, V> {
+    fn is_empty(&self) -> bool {
+        HashMap::is_empty(self)
+    }
+}
+
+impl IsEmpty for GenreMap {
+    fn is_empty(&self) -> bool {
+        self.crc.is_empty() && self.name.is_empty()
+    }
+}
+
 /// Download (or read from the cache) a list, parsed. Falls back to an old
 /// cached copy when the download fails. Ok(None): there is no such list.
-fn cached<T: serde::Serialize + serde::de::DeserializeOwned>(
+fn cached<T: serde::Serialize + serde::de::DeserializeOwned + IsEmpty>(
     path: &Path,
     url: &str,
     fetch: &Fetcher,
@@ -319,6 +337,11 @@ fn cached<T: serde::Serialize + serde::de::DeserializeOwned>(
     match fetch(url) {
         Ok(Some(body)) => {
             let map = parse(&String::from_utf8_lossy(&body));
+            if map.is_empty() {
+                // Cut short, or not the list: keep any older copy, and
+                // don't save this one, so the next run tries again.
+                return Ok(Some(read().unwrap_or(map)));
+            }
             let _ = fs::create_dir_all(path.parent().unwrap());
             let _ = fs::write(path, serde_json::to_vec(&map).unwrap());
             Ok(Some(map))
@@ -494,7 +517,7 @@ pub fn enrich_genres_report(
                     continue;
                 }
             };
-            lib.begin()?;
+            let tx = lib.batch()?;
             for r in list {
                 let set = crate::naming::strip_copy_number(&r.stem)
                     .unwrap_or_else(|| r.stem.clone())
@@ -509,7 +532,7 @@ pub fn enrich_genres_report(
                     }
                 }
             }
-            lib.commit()?;
+            tx.commit()?;
             out.found += matched;
             let mut line = format!("{name}: {matched} of {n} (MAME list of {})", map.len());
             if let (Some(e), true) = (&example, matched < n) {
@@ -534,7 +557,7 @@ pub fn enrich_genres_report(
                 continue;
             }
         };
-        lib.begin()?;
+        let tx = lib.batch()?;
         for r in list {
             let crcs = match r.crc.as_deref() {
                 Some(c) => crate::dats::candidate_crcs(&lib.abspath(&r.path), c),
@@ -550,7 +573,7 @@ pub fn enrich_genres_report(
                 }
             }
         }
-        lib.commit()?;
+        tx.commit()?;
         out.found += matched;
         let mut line = format!(
             "{name}: {matched} of {n} (list of {})",

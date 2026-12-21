@@ -131,7 +131,13 @@ pub fn hash_file(system: &str, path: &Path) -> HResult<String> {
         return Ok(arcade(path));
     }
     if ext == "m3u" {
-        return hash_file(system, &first_m3u_entry(path)?);
+        let first = first_m3u_entry(path)?;
+        // A playlist inside a playlist (or one listing itself) would go
+        // round for ever.
+        if ext_of(&first) == "m3u" {
+            return bad("a playlist that points to another playlist can't be checked");
+        }
+        return hash_file(system, &first);
     }
     if ext == "chd" && !matches!(alg, Alg::Psx | Alg::Ps2 | Alg::Psp | Alg::SegaCd) {
         return Err(HashError::Unsupported(".chd files can't be checked".into()));
@@ -148,7 +154,21 @@ pub fn hash_file(system: &str, path: &Path) -> HResult<String> {
         return Err(HashError::Unsupported(".7z files can't be checked".into()));
     }
     if ext == "zip" {
-        let (name, data) = zip_inner(system, path)?;
+        let mut z = open_zip(path)?;
+        let i = zip_pick(system, &mut z)?;
+        let mut f = z.by_index(i).map_err(|e| HashError::Bad(e.to_string()))?;
+        if alg == Alg::Full {
+            // Hashed as it's unzipped, without holding the game in memory.
+            return md5_reader(&mut f);
+        }
+        // The other rules need the whole game at hand. Only a couple are
+        // unzipped at once, so checking a DS library on every core at once
+        // doesn't fill the computer's memory.
+        let _slot = ZipSlot::take();
+        let name = f.name().map(|n| n.into_owned()).unwrap_or_default();
+        let mut data = Vec::new();
+        // DS games can be big; anything past 1 GB isn't a cartridge game.
+        (&mut f).take(1 << 30).read_to_end(&mut data)?;
         return from_buffer(alg, &name, &data);
     }
     match alg {
@@ -189,10 +209,13 @@ fn from_buffer(alg: Alg, name: &str, data: &[u8]) -> HResult<String> {
     }
 }
 
+fn open_zip(path: &Path) -> HResult<zip::ZipArchive<File>> {
+    zip::ZipArchive::new(File::open(path)?)
+        .map_err(|e| HashError::Bad(format!("not a readable zip: {e}")))
+}
+
 /// The ROM inside a zip: the only file, or the first one the system takes.
-fn zip_inner(system: &str, path: &Path) -> HResult<(String, Vec<u8>)> {
-    let mut z = zip::ZipArchive::new(File::open(path)?)
-        .map_err(|e| HashError::Bad(format!("not a readable zip: {e}")))?;
+fn zip_pick(system: &str, z: &mut zip::ZipArchive<File>) -> HResult<usize> {
     let sys = crate::systems::get(system);
     let mut pick = None;
     let mut files = 0;
@@ -211,24 +234,45 @@ fn zip_inner(system: &str, path: &Path) -> HResult<(String, Vec<u8>)> {
             pick = Some(i);
         }
     }
-    let i = match pick {
-        Some(i) => i,
-        None if files == 1 => (0..z.len())
+    match pick {
+        Some(i) => Ok(i),
+        None if files == 1 => Ok((0..z.len())
             .find(|&i| z.by_index_raw(i).is_ok_and(|f| !f.is_dir()))
-            .unwrap_or(0),
-        None => return bad("no game file in the zip"),
-    };
-    let mut f = z.by_index(i).map_err(|e| HashError::Bad(e.to_string()))?;
-    let name = f.name().map(|n| n.into_owned()).unwrap_or_default();
-    let mut data = Vec::new();
-    // DS games can be big; anything past 1 GB isn't a cartridge game.
-    (&mut f).take(1 << 30).read_to_end(&mut data)?;
-    Ok((name, data))
+            .unwrap_or(0)),
+        None => bad("no game file in the zip"),
+    }
 }
 
-fn whole(path: &Path) -> HResult<String> {
+/// How many zipped games may be unzipped into memory at once.
+const ZIP_SLOTS: usize = 2;
+
+/// One of the [`ZIP_SLOTS`], held while a zipped game is in memory.
+struct ZipSlot;
+
+static ZIPS_OPEN: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+static ZIP_FREED: std::sync::Condvar = std::sync::Condvar::new();
+
+impl ZipSlot {
+    fn take() -> ZipSlot {
+        let mut n = ZIPS_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        while *n >= ZIP_SLOTS {
+            n = ZIP_FREED.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+        *n += 1;
+        ZipSlot
+    }
+}
+
+impl Drop for ZipSlot {
+    fn drop(&mut self) {
+        *ZIPS_OPEN.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        ZIP_FREED.notify_one();
+    }
+}
+
+fn md5_reader(r: &mut impl Read) -> HResult<String> {
     let mut m = Md5::new();
-    let mut f = File::open(path)?.take(MAX);
+    let mut f = r.take(MAX);
     let mut buf = vec![0u8; 1 << 16];
     loop {
         match f.read(&mut buf)? {
@@ -237,6 +281,10 @@ fn whole(path: &Path) -> HResult<String> {
         }
     }
     Ok(hex(m))
+}
+
+fn whole(path: &Path) -> HResult<String> {
+    md5_reader(&mut File::open(path)?)
 }
 
 /// Arduboy .hex: lines hashed with "\n" endings whatever the file used.
@@ -472,13 +520,7 @@ impl Track {
                 if in_track1 {
                     break;
                 }
-                let rest = l[5..].trim();
-                let name = if let Some(r) = rest.strip_prefix('"') {
-                    r.split('"').next().unwrap_or("")
-                } else {
-                    rest.split_whitespace().next().unwrap_or("")
-                };
-                file = Some(name.to_string());
+                file = Some(crate::chd::toc::cue_file_name(l).unwrap_or_default());
             } else if upper.starts_with("TRACK ") {
                 if in_track1 {
                     break;
@@ -506,6 +548,9 @@ impl Track {
                         .parent()
                         .unwrap_or(Path::new(""))
                         .join(file.as_deref().unwrap_or(""));
+                    if matches!(ext_of(&bin).as_str(), "cue" | "m3u") {
+                        return bad("a cue sheet that points to another sheet can't be checked");
+                    }
                     let f = File::open(&bin)
                         .map_err(|e| HashError::Bad(format!("{}: {e}", bin.display())))?;
                     let size = mode_size(&mode);
@@ -712,7 +757,8 @@ fn psx(path: &Path) -> HResult<String> {
     if t.read(sector, &mut head) < 32 {
         return bad("couldn't read the boot file");
     }
-    if &head[..7] == b"PS-X EXE" {
+    // rcheevos compares the first 7 bytes, "PS-X EX".
+    if head.starts_with(b"PS-X EX") {
         size = u32::from_le_bytes([head[28], head[29], head[30], head[31]]).wrapping_add(2048);
     }
     let mut m = Md5::new();
@@ -1084,6 +1130,21 @@ mod tests {
             hash_file("nes", &zip_path).unwrap(),
             hash_file("nes", &t.path().join("game.nes")).unwrap()
         );
+        // Whole-file systems are hashed as they're unzipped.
+        let gb_zip = t.path().join("gb.zip");
+        let mut z = zip::ZipWriter::new(File::create(&gb_zip).unwrap());
+        z.start_file("readme.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(b"not the game").unwrap();
+        z.start_file("Game (USA).gb", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(&std::fs::read(t.path().join("game.gb")).unwrap())
+            .unwrap();
+        z.finish().unwrap();
+        assert_eq!(
+            hash_file("gb", &gb_zip).unwrap(),
+            hash_file("gb", &t.path().join("game.gb")).unwrap()
+        );
     }
 
     /// A disc made into a CHD has the same fingerprint as before.
@@ -1124,6 +1185,45 @@ mod tests {
             let want = EXPECTED.iter().find(|(n, _)| *n == want).unwrap().1;
             assert_eq!(hash_file(system, &out).unwrap(), want, "{src}");
         }
+    }
+
+    /// The boot file's own header gives the size that's hashed, not the
+    /// size in the disc's file list (rcheevos does the same).
+    #[test]
+    fn ps1_hash_uses_the_size_in_the_boot_file() {
+        let t = tempfile::tempdir().unwrap();
+        let cnf = b"BOOT = cdrom:\\SLUS_000.01;1\r\n".to_vec();
+        let exact = iso(
+            &[("SYSTEM.CNF", cnf.clone()), ("SLUS_000.01", psx_exe())],
+            None,
+        );
+        // The same program with padding after it in the file.
+        let mut padded_exe = psx_exe();
+        padded_exe.extend(bytes(5000, 99));
+        let padded = iso(&[("SYSTEM.CNF", cnf), ("SLUS_000.01", padded_exe)], None);
+        std::fs::write(t.path().join("exact.iso"), exact).unwrap();
+        std::fs::write(t.path().join("padded.iso"), padded).unwrap();
+        assert_eq!(
+            hash_file("psx", &t.path().join("padded.iso")).unwrap(),
+            hash_file("psx", &t.path().join("exact.iso")).unwrap()
+        );
+    }
+
+    /// Playlists and sheets that point at themselves give an error instead
+    /// of going round for ever.
+    #[test]
+    fn self_referring_playlists_stop() {
+        let t = tempfile::tempdir().unwrap();
+        let m3u = t.path().join("loop.m3u");
+        std::fs::write(&m3u, "loop.m3u\n").unwrap();
+        assert!(matches!(hash_file("psx", &m3u), Err(HashError::Bad(_))));
+        let cue = t.path().join("loop.cue");
+        std::fs::write(
+            &cue,
+            "FILE \"loop.cue\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n",
+        )
+        .unwrap();
+        assert!(matches!(hash_file("psx", &cue), Err(HashError::Bad(_))));
     }
 
     #[test]

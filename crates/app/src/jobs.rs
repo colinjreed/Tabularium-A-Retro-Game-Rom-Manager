@@ -22,6 +22,8 @@ pub enum JobOutput {
         moved: usize,
         /// Games left alone because they changed after the list was made.
         changed: usize,
+        /// Games that couldn't be moved (the reasons are in the job's log).
+        failed: usize,
     },
     /// The Trash emptied for good.
     EmptiedTrash(tabularium_core::library::EmptyTrash),
@@ -31,6 +33,12 @@ pub enum JobOutput {
         dry_run: bool,
     },
     BiosImport(Vec<(PathBuf, ImportOutcome)>),
+    /// An SD card's BIOS files checked for a firmware.
+    BiosCard {
+        dir: PathBuf,
+        profile: String,
+        statuses: Vec<tabularium_core::bios::ReqStatus>,
+    },
     History(tabularium_core::playhistory::PlayReport),
     SavesBackedUp(tabularium_core::saves::BackupReport),
     SavesRestored(tabularium_core::saves::RestoreReport),
@@ -203,7 +211,25 @@ impl Reporter for JobReporter {
     }
 }
 
+/// What to tell the person when a job crashes, with the reason, which
+/// otherwise only goes to a console that Windows builds don't have.
+fn crash_message(title: &str, payload: &(dyn std::any::Any + Send)) -> String {
+    let why = payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned());
+    match why {
+        Some(w) => format!("{title} stopped because of a bug: {w}"),
+        None => format!("{title} stopped because of a bug."),
+    }
+}
+
 impl Job {
+    /// Lines the job logged (problems with single files, mostly).
+    pub fn take_log(&self) -> Vec<String> {
+        std::mem::take(&mut self.state.lock().unwrap().log)
+    }
+
     pub fn spawn<F>(title: impl Into<String>, ctx: &egui::Context, work: F) -> Job
     where
         F: FnOnce(&dyn Reporter) -> JobOutput + Send + 'static,
@@ -221,7 +247,7 @@ impl Job {
             // Don't let the computer sleep partway through.
             let _awake = crate::awake::KeepAwake::new(&why);
             let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&rep)))
-                .unwrap_or_else(|_| JobOutput::Error("The operation crashed unexpectedly.".into()));
+                .unwrap_or_else(|p| JobOutput::Error(crash_message(&why, p.as_ref())));
             rep.state.lock().unwrap().output = Some(out);
             rep.ctx.request_repaint();
         });
@@ -275,6 +301,18 @@ mod eta_tests {
         // A new stage starts over.
         e.record(t + s(81), 0.0);
         assert_eq!(e.remaining(t + s(81)), None);
+    }
+
+    #[test]
+    fn crashes_keep_their_reason() {
+        let p = std::panic::catch_unwind(|| panic!("index out of range")).unwrap_err();
+        assert_eq!(
+            crash_message("Copying to the card", p.as_ref()),
+            "Copying to the card stopped because of a bug: index out of range"
+        );
+        let n = 3;
+        let p = std::panic::catch_unwind(|| panic!("bad {n}")).unwrap_err();
+        assert!(crash_message("X", p.as_ref()).ends_with("bad 3"));
     }
 
     #[test]

@@ -104,7 +104,9 @@ pub struct Toc {
 pub type TocResult<T> = std::result::Result<T, String>;
 
 /// Split a line into tokens; quotes group words, like chdman's tokenizer.
-fn tokens(line: &str) -> Vec<String> {
+/// The words of a .cue or .gdi line, with quoted names kept whole (as
+/// MAME reads them). Shared by every sheet reader in the app so they agree.
+pub(crate) fn tokens(line: &str) -> Vec<String> {
     let mut out = vec![];
     let mut cur = String::new();
     let (mut dq, mut sq, mut any) = (false, false, false);
@@ -129,6 +131,21 @@ fn tokens(line: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+/// The file a cue sheet's `FILE` line names. A name with spaces but no
+/// quotes ("FILE My Game.bin BINARY") is taken whole, as most emulators do.
+pub(crate) fn cue_file_name(line: &str) -> Option<String> {
+    let tok = tokens(line);
+    if !tok.first()?.eq_ignore_ascii_case("FILE") {
+        return None;
+    }
+    let name = match tok.len() {
+        0 | 1 => return None,
+        2 | 3 => tok[1].clone(),
+        n => tok[1..n - 1].join(" "),
+    };
+    (!name.is_empty()).then_some(name)
 }
 
 /// "mm:ss:ff" (or a plain frame count) to frames.
@@ -569,6 +586,15 @@ mod tests {
             tokens(r#"FILE "Game (Track 1).bin" BINARY"#),
             vec!["FILE", "Game (Track 1).bin", "BINARY"]
         );
+        assert_eq!(
+            cue_file_name(r#"  FILE "Game (Track 1).bin" BINARY"#).as_deref(),
+            Some("Game (Track 1).bin")
+        );
+        assert_eq!(
+            cue_file_name("FILE My Game.bin BINARY").as_deref(),
+            Some("My Game.bin")
+        );
+        assert_eq!(cue_file_name("TRACK 01 MODE1/2352"), None);
         assert_eq!(msf("00:02:00"), 150);
         assert_eq!(msf("01:00:10"), 4510);
     }
