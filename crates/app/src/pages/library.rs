@@ -194,7 +194,7 @@ impl RomApp {
                     "Start by importing the folders where your ROMs are now. They'll be copied in \
                      and sorted by system; your originals are left alone.",
                 );
-                if ui.button("Go to Import").clicked() {
+                if widgets::primary_button(ui, true, "Go to Import").clicked() {
                     self.page = Page::Import;
                 }
             });
@@ -470,117 +470,124 @@ impl RomApp {
         let text_h = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
         let page = ((ui.available_height() - 22.0) / text_h).floor().max(1.0) as usize;
         self.keyboard_nav(ui, rows.len(), page);
-        let mut table = egui_extras::TableBuilder::new(ui)
-            .striped(true)
-            .sense(egui::Sense::click())
-            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        // When the window is narrow and the details panel is open, the list
+        // scrolls sideways instead of drawing over the panel.
+        egui::ScrollArea::horizontal()
+            .id_salt("rom-table-wide")
             .auto_shrink(false)
-            .column(egui_extras::Column::remainder().at_least(160.0).clip(true))
-            .column(
-                egui_extras::Column::initial(120.0)
-                    .at_least(60.0)
-                    .clip(true)
-                    .resizable(true),
-            )
-            .column(
-                egui_extras::Column::initial(100.0)
-                    .at_least(50.0)
-                    .clip(true)
-                    .resizable(true),
-            )
-            .column(
-                egui_extras::Column::initial(90.0)
-                    .at_least(50.0)
-                    .clip(true)
-                    .resizable(true),
-            )
-            .column(egui_extras::Column::exact(28.0))
-            .column(egui_extras::Column::exact(28.0));
-        if let Some((r, align)) = self.view.scroll_to.take() {
-            table = table.scroll_to_row(r, align);
-        }
-        table
-            .header(22.0, |mut h| {
-                h.col(|ui| {
-                    ui.strong("Title");
-                });
-                h.col(|ui| {
-                    ui.strong("System");
-                });
-                h.col(|ui| {
-                    ui.strong(if show_trash { "Why removed" } else { "Genre" });
-                });
-                h.col(|ui| {
-                    ui.strong("Region");
-                });
-                h.col(|ui| {
-                    ui.strong("▶").on_hover_text("Played (▶) or finished (✔)");
-                });
-                h.col(|ui| {
-                    ui.strong("Art");
-                });
-            })
-            .body(|body| {
-                body.rows(text_h, rows.len(), |mut row| {
-                    let idx = row.index();
-                    let list = if show_trash {
-                        &self.data.trashed
-                    } else {
-                        &self.data.roms
-                    };
-                    let r = &list[rows[idx]];
-                    row.set_selected(self.view.selected.contains(&r.id));
-                    row.col(|ui| {
-                        let mut label = r.display_name().to_string();
-                        if !r.tags.is_empty() {
-                            label += &format!(
-                                "   #{}",
-                                r.tags.iter().cloned().collect::<Vec<_>>().join(" #")
-                            );
-                        }
-                        ui.label(label).on_hover_text(r.file_name());
-                        if let Some(e) = self.data.ra.get(&r.id) {
-                            if e.status == ra::Status::Yes {
-                                ui.label("🏆").on_hover_text(format!(
-                                    "{} achievements on RetroAchievements",
-                                    e.achievements
-                                ));
+            .show(ui, |ui| {
+                let mut table = egui_extras::TableBuilder::new(ui)
+                    .striped(true)
+                    .sense(egui::Sense::click())
+                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                    .auto_shrink(false)
+                    .column(egui_extras::Column::remainder().at_least(160.0).clip(true))
+                    .column(
+                        egui_extras::Column::initial(120.0)
+                            .at_least(60.0)
+                            .clip(true)
+                            .resizable(true),
+                    )
+                    .column(
+                        egui_extras::Column::initial(100.0)
+                            .at_least(50.0)
+                            .clip(true)
+                            .resizable(true),
+                    )
+                    .column(
+                        egui_extras::Column::initial(90.0)
+                            .at_least(50.0)
+                            .clip(true)
+                            .resizable(true),
+                    )
+                    .column(egui_extras::Column::exact(28.0))
+                    .column(egui_extras::Column::exact(28.0));
+                if let Some((r, align)) = self.view.scroll_to.take() {
+                    table = table.scroll_to_row(r, align);
+                }
+                table
+                    .header(22.0, |mut h| {
+                        h.col(|ui| {
+                            ui.strong("Title");
+                        });
+                        h.col(|ui| {
+                            ui.strong("System");
+                        });
+                        h.col(|ui| {
+                            ui.strong(if show_trash { "Why removed" } else { "Genre" });
+                        });
+                        h.col(|ui| {
+                            ui.strong("Region");
+                        });
+                        h.col(|ui| {
+                            ui.strong("▶").on_hover_text("Played (▶) or finished (✔)");
+                        });
+                        h.col(|ui| {
+                            ui.strong("Art");
+                        });
+                    })
+                    .body(|body| {
+                        body.rows(text_h, rows.len(), |mut row| {
+                            let idx = row.index();
+                            let list = if show_trash {
+                                &self.data.trashed
+                            } else {
+                                &self.data.roms
+                            };
+                            let r = &list[rows[idx]];
+                            row.set_selected(self.view.selected.contains(&r.id));
+                            row.col(|ui| {
+                                let mut label = r.display_name().to_string();
+                                if !r.tags.is_empty() {
+                                    label += &format!(
+                                        "   #{}",
+                                        r.tags.iter().cloned().collect::<Vec<_>>().join(" #")
+                                    );
+                                }
+                                ui.label(label).on_hover_text(r.file_name());
+                                if let Some(e) = self.data.ra.get(&r.id) {
+                                    if e.status == ra::Status::Yes {
+                                        ui.label("🏆").on_hover_text(format!(
+                                            "{} achievements on RetroAchievements",
+                                            e.achievements
+                                        ));
+                                    }
+                                }
+                            });
+                            row.col(|ui| {
+                                ui.label(
+                                    systems::get(&r.system)
+                                        .map(|s| s.display_name())
+                                        .unwrap_or(&r.system),
+                                );
+                            });
+                            row.col(|ui| {
+                                if show_trash {
+                                    ui.label(r.status_reason.clone().unwrap_or_default());
+                                } else {
+                                    ui.label(r.genre.clone().unwrap_or_default());
+                                }
+                            });
+                            row.col(|ui| {
+                                ui.label(r.regions.join(", "));
+                            });
+                            row.col(|ui| {
+                                match r.played {
+                                    PLAYED => ui.label("▶").on_hover_text("Played"),
+                                    FINISHED => ui.label("✔").on_hover_text("Finished"),
+                                    _ => ui.label(""),
+                                };
+                            });
+                            row.col(|ui| {
+                                if self.data.with_art.contains(&r.id) {
+                                    ui.label("🖼");
+                                }
+                            });
+                            if row.response().clicked() {
+                                clicked = Some(idx);
                             }
-                        }
+                        });
                     });
-                    row.col(|ui| {
-                        ui.label(
-                            systems::get(&r.system)
-                                .map(|s| s.display_name())
-                                .unwrap_or(&r.system),
-                        );
-                    });
-                    row.col(|ui| {
-                        if show_trash {
-                            ui.label(r.status_reason.clone().unwrap_or_default());
-                        } else {
-                            ui.label(r.genre.clone().unwrap_or_default());
-                        }
-                    });
-                    row.col(|ui| {
-                        ui.label(r.regions.join(", "));
-                    });
-                    row.col(|ui| {
-                        match r.played {
-                            PLAYED => ui.label("▶").on_hover_text("Played"),
-                            FINISHED => ui.label("✔").on_hover_text("Finished"),
-                            _ => ui.label(""),
-                        };
-                    });
-                    row.col(|ui| {
-                        if self.data.with_art.contains(&r.id) {
-                            ui.label("🖼");
-                        }
-                    });
-                    if row.response().clicked() {
-                        clicked = Some(idx);
-                    }
-                });
             });
         if let Some(idx) = clicked {
             self.click_row(ui, idx);
@@ -709,7 +716,7 @@ impl RomApp {
         if self.view.rate_device.is_none() {
             self.view.rate_device = self.view.runs_on.clone().or_else(|| mine.first().cloned());
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Mark as, on");
             widgets::device_picker(
                 ui,
@@ -888,7 +895,7 @@ impl RomApp {
                     });
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.view.new_tag)
                     .hint_text("add a tag, e.g. co-op")
@@ -1026,7 +1033,7 @@ impl RomApp {
         let active = rom.status == "active";
         if active {
             widgets::section(ui, "Played");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (state, label) in [
                     (NOT_PLAYED, "Not played"),
                     (PLAYED, "▶ Played"),
@@ -1086,7 +1093,9 @@ impl RomApp {
             .show(ui, |ui| {
                 let mut kv = |k: &str, v: String| {
                     ui.label(RichText::new(k).weak());
-                    ui.label(v);
+                    // Long file names are cut short with "…" (the whole name
+                    // shows on hover), so they can't push the panel wider.
+                    ui.add(egui::Label::new(v).truncate());
                     ui.end_row();
                 };
                 kv("System", systems::name_of(&rom.system).to_string());

@@ -78,6 +78,16 @@ pub fn err_color(ui: &Ui) -> Color32 {
     }
 }
 
+/// The one button on a screen that does its main job, filled with the
+/// theme's selection colour so it stands out from the plain grey ones.
+pub fn primary_button(ui: &mut Ui, enabled: bool, text: &str) -> egui::Response {
+    let sel = ui.visuals().selection;
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(text).color(sel.stroke.color).strong()).fill(sel.bg_fill),
+    )
+}
+
 /// A card-like frame for grouping controls.
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let mut frame = egui::Frame::group(ui.style());
@@ -489,6 +499,28 @@ pub fn folder_field(
     dialog_title: &str,
     action: &str,
 ) -> Option<std::path::PathBuf> {
+    folder_field_styled(ui, id, start, dialog_title, action, false)
+}
+
+/// [`folder_field`] whose action button is the screen's main button.
+pub fn folder_field_primary(
+    ui: &mut Ui,
+    id: &str,
+    start: Option<&std::path::Path>,
+    dialog_title: &str,
+    action: &str,
+) -> Option<std::path::PathBuf> {
+    folder_field_styled(ui, id, start, dialog_title, action, true)
+}
+
+fn folder_field_styled(
+    ui: &mut Ui,
+    id: &str,
+    start: Option<&std::path::Path>,
+    dialog_title: &str,
+    action: &str,
+    primary: bool,
+) -> Option<std::path::PathBuf> {
     let key = egui::Id::unique(("folder-field", id));
     let mut text: String = ui.data_mut(|d| d.get_temp(key).unwrap_or_default());
     let mut out = None;
@@ -507,7 +539,12 @@ pub fn folder_field(
         }
         let typed = !text.trim().is_empty();
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if (ui.add_enabled(typed, egui::Button::new(action)).clicked() || enter) && typed {
+        let go = if primary {
+            primary_button(ui, typed, action)
+        } else {
+            ui.add_enabled(typed, egui::Button::new(action))
+        };
+        if (go.clicked() || enter) && typed {
             out = Some(std::path::PathBuf::from(text.trim()));
         }
     });
@@ -546,7 +583,8 @@ pub fn device_picker(
     let mut changed = false;
     let combo = egui::ComboBox::from_id_salt(id)
         .selected_text(text)
-        .width(280.0)
+        // Narrower where space is short, such as the game details panel.
+        .width(ui.available_width().clamp(160.0, 280.0))
         .height(420.0)
         .show_ui(ui, |ui| {
             let mut q: String = ui.data_mut(|d| d.get_temp(search_id).unwrap_or_default());

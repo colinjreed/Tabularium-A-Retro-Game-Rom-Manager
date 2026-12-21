@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Collapsible sidebar.** The button beside the app's name narrows the
+  sidebar to a strip of icons, and the same button widens it again. Each
+  icon shows its page's name on hover, and the choice is remembered.
+
+### Changed
+- Each screen's main action (*Create*, *Open*, *Choose folders…*, *Check
+  library*, *Copy to card*) is now a filled button in the theme's
+  highlight colour, so it stands out from the others.
+- Hints, subtitles and status lines in the Standard theme are brighter
+  and easier to read (about 6:1 contrast instead of 2.7:1).
+- The sidebar now shows an outline around the item that has keyboard
+  focus.
+
+### Fixed
+- A game with a long file name, or a small window, no longer pushes the
+  game's details under the game list. Long values in *Details* are cut
+  short with "…" (the whole name shows on hover), rows wrap to fit, and
+  the game list scrolls sideways instead of drawing over the panel.
+
 ## 0.3.5
 
 ### Fixed

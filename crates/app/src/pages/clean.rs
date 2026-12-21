@@ -133,8 +133,7 @@ impl RomApp {
                 );
                 ui.horizontal(|ui| {
                     let idle = !self.busy();
-                    if ui
-                        .add_enabled(idle, egui::Button::new(RichText::new("Check library").strong()))
+                    if crate::widgets::primary_button(ui, idle, "Check library")
                         .on_hover_text("Look for names to fix and missing files. Nothing is changed.")
                         .clicked()
                     {

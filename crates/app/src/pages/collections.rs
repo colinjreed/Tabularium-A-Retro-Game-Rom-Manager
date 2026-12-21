@@ -119,7 +119,7 @@ impl RomApp {
                 );
                 card(ui, |ui| {
                     ui.label("Your library stays untouched; each card gets its own selection, folder layout and artwork.");
-                    if ui.button(RichText::new("➕ Set up an SD card").strong()).clicked() {
+                    if crate::widgets::primary_button(ui, true, "➕ Set up an SD card").clicked() {
                         self.new_collection();
                     }
                 });
@@ -952,20 +952,12 @@ impl RomApp {
             {
                 self.start_export(ui.ctx(), root, true);
             }
-            if ui
-                .add_enabled(
-                    can,
-                    egui::Button::new(
-                        RichText::new(if profile.is_card() {
-                            "Copy to card"
-                        } else {
-                            "Copy"
-                        })
-                        .strong(),
-                    ),
-                )
-                .clicked()
-            {
+            let label = if profile.is_card() {
+                "Copy to card"
+            } else {
+                "Copy"
+            };
+            if crate::widgets::primary_button(ui, can, label).clicked() {
                 self.start_export(ui.ctx(), root, false);
             }
         });

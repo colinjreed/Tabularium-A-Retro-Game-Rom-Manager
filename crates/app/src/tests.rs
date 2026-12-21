@@ -90,6 +90,27 @@ fn every_page_opens() {
 }
 
 #[test]
+fn sidebar_collapses_to_icons() {
+    let _g = one_at_a_time();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = app_harness(Some(sample_library(tmp.path())), ThemeId::Standard);
+    h.run();
+    h.get_by_label("Collapse the sidebar").click();
+    h.run();
+    assert!(h.state().settings.nav_collapsed);
+    // The pages keep their names (for screen readers) and still work.
+    h.get_all_by_role_and_label(Role::Button, "Tidy up")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    assert_eq!(h.state().page.label().2, "Tidy up");
+    h.get_by_label("Expand the sidebar").click();
+    h.run();
+    assert!(!h.state().settings.nav_collapsed);
+}
+
+#[test]
 fn library_search_filters_games() {
     let _g = one_at_a_time();
     let tmp = tempfile::tempdir().unwrap();
