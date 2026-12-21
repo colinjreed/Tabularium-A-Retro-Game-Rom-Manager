@@ -54,6 +54,9 @@ fn page_margin<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 const NAV_WIDE: f32 = 180.0;
 const NAV_NARROW: f32 = 60.0;
 
+/// Shown when a button that moves games is pressed while a job runs.
+pub(crate) const WAIT_FOR_JOB: &str = "Wait for the current task to finish (or stop it) first.";
+
 /// Cached library contents for fast UI.
 #[derive(Default)]
 pub struct LibData {
@@ -276,6 +279,8 @@ impl RomApp {
     pub fn notify_err(&mut self, msg: impl Into<String>) {
         self.notice = Some((msg.into(), true));
     }
+    /// Whether a background job is running. Buttons that move games are
+    /// off meanwhile.
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -901,6 +906,10 @@ impl RomApp {
     }
 
     pub(crate) fn trash_now(&mut self, rom: Rom, reason: &str) {
+        if self.busy() {
+            self.notify_err(WAIT_FOR_JOB);
+            return;
+        }
         if let Some(lib) = &self.lib {
             match lib.trash(&rom, reason) {
                 Ok(()) => {
@@ -914,6 +923,12 @@ impl RomApp {
     }
 
     pub(crate) fn restore_roms(&mut self, roms: Vec<Rom>) {
+        // A running job (emptying the Trash, say) works from its own list
+        // of games; moving games under it could lose one.
+        if self.busy() {
+            self.notify_err(WAIT_FOR_JOB);
+            return;
+        }
         let Some(lib) = &self.lib else { return };
         let mut errors = vec![];
         let mut n = 0;

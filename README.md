@@ -35,7 +35,9 @@ Grab the latest version from the
 | Linux | `Tabularium-x86_64.AppImage` | Make it executable and run it. Or unpack the `.tar.gz` and run `./install.sh` to add it to your menu. |
 
 The warnings are because the app isn't signed with a paid certificate,
-not because anything is wrong.
+not because anything is wrong. Each release also lists `SHA256SUMS.txt`,
+the checksum of every download, if you'd like to check yours is the file
+that was built.
 
 ## How it works
 

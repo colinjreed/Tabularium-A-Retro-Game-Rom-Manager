@@ -1,6 +1,6 @@
 //! The Library page: browse, filter, select, tag and mark games played.
 
-use crate::app::{Page, RomApp};
+use crate::app::{Page, RomApp, WAIT_FOR_JOB};
 use crate::widgets::{self, page_title};
 use egui::{RichText, Ui};
 use std::collections::BTreeSet;
@@ -298,10 +298,19 @@ impl RomApp {
                 crate::widgets::name_for_screen_readers(&combo.response, "RetroAchievements");
             }
             if self.view.show_trash && !self.data.trashed.is_empty() {
-                if ui.button("Restore all").clicked() {
+                let idle = !self.busy();
+                if ui
+                    .add_enabled(idle, egui::Button::new("Restore all"))
+                    .on_disabled_hover_text(WAIT_FOR_JOB)
+                    .clicked()
+                {
                     self.restore_roms(self.data.trashed.clone());
                 }
-                if ui.button("Empty trash…").clicked() {
+                if ui
+                    .add_enabled(idle, egui::Button::new("Empty trash…"))
+                    .on_disabled_hover_text(WAIT_FOR_JOB)
+                    .clicked()
+                {
                     self.clean.confirm_empty_trash = true;
                 }
             }
@@ -1005,7 +1014,11 @@ impl RomApp {
         let bytes: u64 = roms.iter().map(|r| r.total_size).sum();
         ui.label(RichText::new(human_size(bytes)).weak());
         if self.view.show_trash {
-            if ui.button("Restore these").clicked() {
+            if ui
+                .add_enabled(!self.busy(), egui::Button::new("Restore these"))
+                .on_disabled_hover_text(WAIT_FOR_JOB)
+                .clicked()
+            {
                 self.restore_roms(roms.to_vec());
                 self.view.selected.clear();
             }
@@ -1036,18 +1049,39 @@ impl RomApp {
         widgets::section(ui, "Runs on");
         self.rate_editor(ui, &ids);
         ui.add_space(12.0);
-        if ui.button(format!("Move {} to trash", roms.len())).clicked() {
+        if ui
+            .add_enabled(
+                !self.busy(),
+                egui::Button::new(format!("Move {} to trash", roms.len())),
+            )
+            .on_disabled_hover_text(WAIT_FOR_JOB)
+            .clicked()
+        {
+            let mut moved = 0;
+            let mut failed = vec![];
             if let Some(lib) = &self.lib {
                 for r in roms {
-                    let _ = lib.trash(r, "removed by hand");
+                    match lib.trash(r, "removed by hand") {
+                        Ok(()) => moved += 1,
+                        Err(e) => failed.push(format!("{}: {e}", r.stem)),
+                    }
                 }
             }
             self.view.selected.clear();
             self.reload();
-            self.notify(format!(
-                "Moved {} to the trash.",
-                crate::widgets::count(roms.len(), "game", "games")
-            ));
+            if failed.is_empty() {
+                self.notify(format!(
+                    "Moved {} to the trash.",
+                    crate::widgets::count(moved, "game", "games")
+                ));
+            } else {
+                self.notify_err(format!(
+                    "Moved {} to the trash; {} couldn't be moved. {}",
+                    crate::widgets::count(moved, "game", "games"),
+                    failed.len(),
+                    failed[0]
+                ));
+            }
         }
     }
 
@@ -1242,11 +1276,20 @@ impl RomApp {
                     let _ = open::that(path.parent().unwrap_or(&path));
                 }
             }
+            let idle = !self.busy();
             if active {
-                if ui.button("Move to trash").clicked() {
+                if ui
+                    .add_enabled(idle, egui::Button::new("Move to trash"))
+                    .on_disabled_hover_text(WAIT_FOR_JOB)
+                    .clicked()
+                {
                     self.trash_now(rom.clone(), "removed by hand");
                 }
-            } else if ui.button("Restore").clicked() {
+            } else if ui
+                .add_enabled(idle, egui::Button::new("Restore"))
+                .on_disabled_hover_text(WAIT_FOR_JOB)
+                .clicked()
+            {
                 self.restore_roms(vec![rom.clone()]);
             }
         });

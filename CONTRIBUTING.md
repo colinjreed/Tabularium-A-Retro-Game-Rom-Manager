@@ -75,7 +75,16 @@ TABULARIUM_DEMO_LIBRARY="/path/to/ROM Library" \
 Each pull request adds what it changes to `CHANGELOG.md` under the version
 in `Cargo.toml` (the build checks that the section exists). Publishing a
 release on GitHub with the tag `vX.Y.Z` builds the downloads and fills in
-the release notes from the changelog.
+the release notes from the changelog. The release step stops if the tag
+doesn't match the version in `Cargo.toml`, if the changelog has no notes for
+it, or if any build or the dependency check failed. It adds
+`SHA256SUMS.txt`, the checksums of the downloads.
+
+The workflow is read-only except for that release step. Outside actions are
+pinned to a commit (with the version in a comment, which Dependabot keeps
+up to date), and the AppImage tool and runtime are fixed releases checked
+against their SHA-256 before use. To update those two, download the new
+files, run `sha256sum` on them, and change the URLs and sums together.
 
 Keep `README.md` in step: when a pull request adds or changes something a
 user would notice, update the README section it belongs to (and its

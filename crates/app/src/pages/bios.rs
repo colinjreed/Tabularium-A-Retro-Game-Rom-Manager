@@ -174,11 +174,32 @@ impl RomApp {
                     }
                 ));
                 for (p, o) in res {
-                    if let ImportOutcome::BadHash(why) = o {
-                        ui.colored_label(
-                            widgets::warn_color(ui),
-                            format!("{}: {why}", p.display()),
-                        );
+                    match o {
+                        ImportOutcome::BadHash(why) => {
+                            ui.colored_label(
+                                widgets::warn_color(ui),
+                                format!("{}: {why}", p.display()),
+                            );
+                        }
+                        ImportOutcome::KeptExisting(name) => {
+                            ui.colored_label(
+                                widgets::warn_color(ui),
+                                format!(
+                                    "{}: not imported, because the library already has a \
+                                     different {name}. That one was kept, since it may be \
+                                     the one your games need. To use this one instead, \
+                                     remove the other from the library's bios folder first.",
+                                    p.display()
+                                ),
+                            );
+                        }
+                        ImportOutcome::Failed(why) => {
+                            ui.colored_label(
+                                widgets::err_color(ui),
+                                format!("Couldn't import {}: {why}", p.display()),
+                            );
+                        }
+                        _ => {}
                     }
                 }
             }

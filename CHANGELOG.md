@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.3.7
+
+### Fixed
+These come from the December code audit: each one could lose or damage
+files in an unusual situation.
+- **Fix names no longer trashes a good game on a name clash.** *Merge* now
+  only keeps one copy when the two files are the same, or when exactly one
+  of them matches the official list. Two different files that could both be
+  real games (a USA and a Japan release, say) are left alone; *Trash* is
+  still there if you know one is a spare.
+- **Swapped names are sorted out.** When a USA dump carries the Japan name
+  and the Japan dump the USA one, Fix names now swaps them round instead of
+  reporting both as "name already taken". Likewise a name freed by another
+  rename in the same run is taken, not reported.
+- **Stop now stops Fix names**, including the renaming itself. A game that
+  was part-way through a swap gets its own name back.
+- **Copying to a card with Sync only ever deletes files on the card.** If the
+  card's list of copied files was damaged or edited by hand, a path pointing
+  elsewhere (such as `../` or a full path) is now skipped with a warning.
+- **Renaming an SD card setup by capitals only** (from "Miyoo" to "miyoo")
+  no longer deletes it on Windows and Mac. Names that differ only in
+  capitals now count as taken, and an error deleting the old name is shown.
+- **Renaming a game by capitals only** no longer overwrites a different file
+  with that name on Linux, where "Zelda.nes" and "zelda.nes" are two files.
+- **A move that fails leaves no stray copy.** Copying and then deleting is
+  now only used when moving to another drive; a file held open by an
+  emulator now gives an error instead of a second copy in the library. A
+  disc game (sheet plus tracks) that fails part way through an import is
+  put back as it was.
+- **BIOS import keeps BIOS files known only by name**, such as `neogeo.zip`:
+  a different one already in the library (which may be the one that matches
+  your games) is no longer replaced. Files that couldn't be copied are now
+  listed, and a BIOS is copied through a temporary file so a failed copy
+  never leaves half a file.
+- **Restoring a game while the Trash is being emptied keeps it.** Restore,
+  Move to trash and Empty trash are now off while another task runs, and
+  emptying the Trash skips any game that is no longer in it. Moving several
+  games to the Trash now says if some couldn't be moved.
+
+### Behind the scenes
+- The build on GitHub is read-only except for the step that publishes a
+  release, and doesn't leave its access token on disk for later steps.
+- Every outside build action is pinned to an exact version, and the AppImage
+  tool and its runtime are fixed releases checked against their checksums
+  before use, instead of the "latest" download.
+- A release now stops if its tag doesn't match the app's version, if the
+  changelog has no notes for it, or if the dependency check failed. Each
+  release also gets `SHA256SUMS.txt`, the checksums of the downloads.
+
 ## 0.3.6
 
 ### Added

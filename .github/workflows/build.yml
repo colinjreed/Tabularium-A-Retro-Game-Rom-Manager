@@ -7,8 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only by default: a build step (or a tool it downloads) can't change
+# the code or the releases. Only the release job below gets write access.
 permissions:
-  contents: write
+  contents: read
 
 # A newer push to the same branch or PR replaces a build still running.
 concurrency:
@@ -23,11 +25,15 @@ jobs:
     # Built on an older Ubuntu so the binary runs on older distros too.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Don't leave the access token where later steps can read it.
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, Dec 2026
+        with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Changelog has this version
@@ -48,9 +54,9 @@ jobs:
         env:
           SCREENSCRAPER_DEVID: ${{ secrets.SCREENSCRAPER_DEVID }}
           SCREENSCRAPER_DEVPASSWORD: ${{ secrets.SCREENSCRAPER_DEVPASSWORD }}
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: cargo-about
+          tool: cargo-about@0.9.3
       - name: Package (tar.gz + AppImage)
         run: |
           mkdir -p dist/tabularium
@@ -66,10 +72,19 @@ jobs:
           cp packaging/linux/tabularium.desktop AppDir/
           cp assets/icon-256.png AppDir/tabularium.png
           ln -s usr/bin/tabularium AppDir/AppRun
-          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          # A fixed release of the AppImage tool and the runtime it puts in
+          # front of the app, each checked against its known checksum
+          # before it's run or used.
+          wget -q https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          wget -q https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum -c - <<'SUMS'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64
+          SUMS
           chmod +x appimagetool-x86_64.AppImage
-          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run AppDir Tabularium-x86_64.AppImage
-      - uses: actions/upload-artifact@v7
+          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run \
+            --runtime-file runtime-x86_64 AppDir Tabularium-x86_64.AppImage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tabularium-linux
           path: |
@@ -80,24 +95,32 @@ jobs:
   deny:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the access token where later steps can read it.
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   # Screenshot tests of every theme, drawn with Mesa's software renderer so
   # the pictures are the same on every run.
   snapshots:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the access token where later steps can read it.
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, Dec 2026
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Software renderer
         run: (sudo apt-get update -q || true) && sudo apt-get install -y -q mesa-vulkan-drivers
       - name: Snapshot tests
         run: cargo test -p tabularium --features snapshots --locked
       - name: Upload differences
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snapshot-differences
           path: crates/app/tests/snapshots/
@@ -105,9 +128,14 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the access token where later steps can read it.
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, Dec 2026
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Test
         run: cargo test --all --locked
       - name: Build
@@ -115,9 +143,9 @@ jobs:
         env:
           SCREENSCRAPER_DEVID: ${{ secrets.SCREENSCRAPER_DEVID }}
           SCREENSCRAPER_DEVPASSWORD: ${{ secrets.SCREENSCRAPER_DEVPASSWORD }}
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: cargo-about
+          tool: cargo-about@0.9.3
       - name: Licenses
         shell: bash
         run: packaging/licenses.sh dist/Tabularium
@@ -127,7 +155,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/Tabularium | Out-Null
           Copy-Item target/release/tabularium.exe "dist/Tabularium/Tabularium.exe"
           Compress-Archive -Path dist/Tabularium -DestinationPath tabularium-windows-x86_64.zip
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tabularium-windows
           path: tabularium-windows-x86_64.zip
@@ -140,11 +168,15 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Don't leave the access token where later steps can read it.
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, Dec 2026
+        with:
+          toolchain: stable
           targets: aarch64-apple-darwin, x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Test
         run: cargo test --all --locked
       - name: Build (Apple Silicon + Intel)
@@ -154,9 +186,9 @@ jobs:
         run: |
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: cargo-about
+          tool: cargo-about@0.9.3
       - name: Package (.app in a .dmg)
         run: |
           APP="dist/Tabularium.app"
@@ -172,32 +204,51 @@ jobs:
           codesign --force --deep --sign - "$APP"
           ln -s /Applications dist/Applications
           hdiutil create -volname "Tabularium" -srcfolder dist -ov -format UDZO tabularium-macos-universal.dmg
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tabularium-macos
           path: tabularium-macos-universal.dmg
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos, snapshots]
+    # The dependency check (deny) must pass too, not just the builds.
+    needs: [linux, windows, macos, snapshots, deny]
     runs-on: ubuntu-latest
+    # The only job that can write: it publishes the release files.
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Tag matches the version in Cargo.toml
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "$GITHUB_REF_NAME" = "v$VERSION" ] || {
+            echo "::error::The tag is $GITHUB_REF_NAME but Cargo.toml says $VERSION. Delete the release and tag, and tag the commit that has v$VERSION."; exit 1; }
       - name: Release notes from CHANGELOG.md
         run: |
           PREV=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
           packaging/release-notes.sh "$GITHUB_REF_NAME" "$PREV" > notes.md
+          [ -s notes.md ] || {
+            echo "::error file=CHANGELOG.md::No notes for $GITHUB_REF_NAME in CHANGELOG.md"; exit 1; }
           if [ -n "$PREV" ]; then
             printf '\n**All changes:** %s/%s/compare/%s...%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$PREV" "$GITHUB_REF_NAME" >> notes.md
           fi
           cat notes.md
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           merge-multiple: true
-      - uses: softprops/action-gh-release@v3
+      - name: Checksums
+        # Lets anyone check a download is the file that was built here.
+        run: |
+          cd artifacts
+          sha256sum -- * > ../SHA256SUMS.txt
+          cat ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: artifacts/*
           body_path: notes.md

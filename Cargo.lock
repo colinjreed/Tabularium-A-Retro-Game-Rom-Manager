@@ -4349,7 +4349,7 @@ dependencies = [
 
 [[package]]
 name = "tabularium"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "eframe",
  "egui",
@@ -4368,7 +4368,7 @@ dependencies = [
 
 [[package]]
 name = "tabularium-core"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "chd",
  "crc32fast",
@@ -4380,6 +4380,7 @@ dependencies = [
  "rayon",
  "regex",
  "rusqlite",
+ "same-file",
  "serde",
  "serde_json",
  "strsim",

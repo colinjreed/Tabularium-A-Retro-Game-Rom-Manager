@@ -86,7 +86,8 @@ cargo test -p tabularium --features snapshots --locked   # needs mesa-vulkan-dri
   - the tag points at main's latest merge;
   - `Cargo.toml` has that version;
   - every job, including release, passed;
-  - 4 assets are attached (Linux tar.gz, AppImage, Windows zip, macOS dmg);
+  - 5 assets are attached (Linux tar.gz, AppImage, Windows zip, macOS dmg,
+    and `SHA256SUMS.txt`);
   - the body is the changelog section plus a compare link.
 - **Dependabot:** follow CONTRIBUTING.
   - Before opening a PR, merge the green Dependabot PRs one at a time, then
@@ -124,25 +125,9 @@ cargo test -p tabularium --features snapshots --locked   # needs mesa-vulkan-dri
 ## Open work
 
 The code audit of Dec 16, 2026 found 42 problems. Items 1–8 are fixed (PR #59,
-in 0.3.5). The rest are listed here so the list survives. Line numbers were
-right on Dec 16; check them again before fixing.
-
-### Can lose or damage files (do these first, each with a test that reproduces it)
-
-- 9. Merging on a name clash can trash a different, valid game
-  (`rename.rs`).
-- 10. Card sync deletes paths from the manifest even when they're outside
-  the card (`collection.rs`).
-- 11. Changing only the capitals of an SD card setup's name deletes it on
-  Windows and Mac (`pages/collections.rs`).
-- 12. Changing only the capitals of a game's name can overwrite a file on
-  Linux (`library.rs`).
-- 13. A failed move leaves a stray copy, and multi-file games aren't undone
-  (`library.rs`).
-- 14. BIOS import overwrites BIOS files that are known only by name, such as
-  `neogeo.zip`, and skips failures silently (`bios.rs`).
-- 15. Restoring a game while Empty Trash runs loses its record
-  (`pages/library.rs`, `library.rs`).
+in 0.3.5), and items 9–15, 19 and 34–36 in 0.3.7. The rest are listed here so
+the list survives. Line numbers were right on Dec 16; check them again
+before fixing.
 
 ### Wrong results, freezes, hidden errors
 
@@ -150,7 +135,6 @@ right on Dec 16; check them again before fixing.
 - 17. MSX lists "msx2" (`systems.rs`).
 - 18. PS1 RA hashing compares `&head[..7] == b"PS-X EXE"` (8 bytes), which is
   never true. rcheevos compares 7 bytes with `b"PS-X EX"`.
-- 19. Stop doesn't stop Fix names.
 - 20. The re-sync space check counts files already on the card.
 - 21. Per-file errors are never shown.
 - 22. A job that panics loses its message.
@@ -169,12 +153,6 @@ right on Dec 16; check them again before fixing.
 
 ### Build, release, security
 
-- 34. The workflow has `permissions: contents: write` everywhere; give it
-  only to the release job.
-- 35. Tools aren't pinned to versions, and the AppImage tool comes from its
-  "latest" channel with no checksum.
-- 36. Nothing checks that the tag matches the version, the release doesn't
-  wait for deny, and there are no checksums.
 - 37. Signing and notarisation; the README's Mac instructions are out of date
   for macOS 15; the bundle ID is `io.github.tabularium`. This one needs the
   owner (accounts and money).
@@ -195,4 +173,4 @@ right on Dec 16; check them again before fixing.
   before the Dec 2026 design changes (PRs #62 and #63). Remake them with the
   `readme_screenshots` test and a demo library (see CONTRIBUTING).
 - The owner chooses which audit items come next. The suggested order is
-  9–15 together with 34–36, then the quick wins from 16–33.
+  the quick wins from 16–33.
