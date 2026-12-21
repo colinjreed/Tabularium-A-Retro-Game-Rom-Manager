@@ -231,11 +231,14 @@ impl RomApp {
         let names = match self.clean.names_to_fix {
             None => "Names not checked yet".to_string(),
             Some(0) => "Names all look right".to_string(),
-            Some(n) => format!("{n} name(s) to fix"),
+            Some(n) => format!("{} to fix", crate::widgets::count(n, "name", "names")),
         };
         let mut detail = names;
         if ids > 0 {
-            detail += &format!(" · {ids} ScummVM game(s) without an ID");
+            detail += &format!(
+                " · {} without an ID",
+                crate::widgets::count(ids, "ScummVM game", "ScummVM games")
+            );
         }
         let mut b = vec![];
         if self.clean.names_to_fix.is_none() {
@@ -307,8 +310,9 @@ impl RomApp {
             None,
             "Device compatibility",
             format!(
-                "{} game(s) rated · {lists} list(s)",
-                self.data.ratings.len()
+                "{} rated · {}",
+                crate::widgets::count(self.data.ratings.len(), "game", "games"),
+                crate::widgets::count(lists, "list", "lists")
             ),
             b,
         ));
@@ -349,11 +353,17 @@ impl RomApp {
             )
         } else if checked == 0 {
             (
-                format!("{checkable} game(s) can be checked"),
+                format!(
+                    "{} can be checked",
+                    crate::widgets::count(checkable, "game", "games")
+                ),
                 vec![("Check", Act::RaCheck)],
             )
         } else {
-            let mut d = format!("{yes} game(s) have achievements");
+            let mut d = format!(
+                "{} achievements",
+                crate::widgets::count(yes, "game has", "games have")
+            );
             if other > 0 {
                 d += &format!(" · {other} could with another version");
             }
@@ -403,7 +413,8 @@ impl RomApp {
                     None,
                     "Disc images",
                     format!(
-                        "{n} disc game(s) take {} and could be compressed",
+                        "{} {} and could be compressed",
+                        crate::widgets::count(n, "disc game takes", "disc games take"),
                         human_size(bytes)
                     ),
                     vec![(
@@ -452,7 +463,11 @@ impl RomApp {
             if n == 0 {
                 "Empty".to_string()
             } else {
-                format!("{n} game(s) · {}", human_size(bytes))
+                format!(
+                    "{} · {}",
+                    crate::widgets::count(n, "game", "games"),
+                    human_size(bytes)
+                )
             },
             if n == 0 {
                 vec![]
@@ -465,7 +480,10 @@ impl RomApp {
             rows.push((
                 Some(false),
                 "Missing files",
-                format!("{m} game(s) have files missing"),
+                format!(
+                    "{} files missing",
+                    crate::widgets::count(m, "game has", "games have")
+                ),
                 vec![("Repair", Act::Repair)],
             ));
         }
@@ -596,9 +614,12 @@ impl RomApp {
             .collect();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("{} game(s) need another version", others.len()))
-                    .strong()
-                    .size(crate::themes::fs(15.0)),
+                RichText::new(format!(
+                    "{} another version",
+                    crate::widgets::count(others.len(), "game needs", "games need")
+                ))
+                .strong()
+                .size(crate::themes::fs(15.0)),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Close").clicked() {
@@ -679,8 +700,9 @@ impl RomApp {
         for (sys, (count, size)) in &by_system {
             let mut on = !self.clean.chd_skip.contains(sys);
             let label = format!(
-                "{} · {count} game(s) · {}",
+                "{} · {} · {}",
                 systems::name_of(sys),
+                crate::widgets::count(count, "game", "games"),
                 human_size(*size)
             );
             if ui.checkbox(&mut on, label).changed() {
@@ -706,7 +728,11 @@ impl RomApp {
         ui.add_space(6.0);
         let go = ui.add_enabled(
             n > 0 && !self.busy(),
-            egui::Button::new(format!("Compress {n} game(s) · {}", human_size(bytes))),
+            egui::Button::new(format!(
+                "Compress {} · {}",
+                crate::widgets::count(n, "game", "games"),
+                human_size(bytes)
+            )),
         );
         if go.clicked() {
             let ctx = ui.ctx().clone();
@@ -803,8 +829,8 @@ impl RomApp {
                 Ok(f) => {
                     if f.applied > 0 {
                         r.done.push(format!(
-                            "Renamed {} game(s) to their official names",
-                            f.applied
+                            "Renamed {} to their official names",
+                            crate::widgets::count(f.applied, "game", "games")
                         ));
                     }
                     r.conflicts = f.conflicts;
@@ -813,25 +839,35 @@ impl RomApp {
                 Err(e) => r.errors.push(format!("Names: {e}")),
             }
             match tabularium_core::metadata::fill_arcade_names(&lib, &fetch, rep) {
-                Ok(n) if n > 0 => r
-                    .done
-                    .push(format!("Gave {n} arcade game(s) their full name")),
+                Ok(n) if n > 0 => r.done.push(format!(
+                    "Gave {} their full name",
+                    crate::widgets::count(n, "arcade game", "arcade games")
+                )),
                 Ok(_) => {}
                 Err(e) => r.errors.push(format!("Arcade names: {e}")),
             }
             match tabularium_core::metadata::identify_scummvm(&lib, Some(&fetch), rep) {
-                Ok((found, _)) if found > 0 => r.done.push(format!("Found {found} ScummVM ID(s)")),
+                Ok((found, _)) if found > 0 => r.done.push(format!(
+                    "Found {}",
+                    crate::widgets::count(found, "ScummVM ID", "ScummVM IDs")
+                )),
                 Ok(_) => {}
                 Err(e) => r.errors.push(format!("ScummVM IDs: {e}")),
             }
             match tabularium_core::metadata::enrich_genres(&lib, &fetch, rep) {
-                Ok(n) if n > 0 => r.done.push(format!("Found genres for {n} game(s)")),
+                Ok(n) if n > 0 => r.done.push(format!(
+                    "Found genres for {}",
+                    crate::widgets::count(n, "game", "games")
+                )),
                 Ok(_) => {}
                 Err(e) => r.errors.push(format!("Genres: {e}")),
             }
             if art.ready() {
                 match crate::pages::artwork::run_art(&lib, &root, &art, rep) {
-                    Ok(a) if a.found > 0 => r.done.push(format!("Downloaded {} image(s)", a.found)),
+                    Ok(a) if a.found > 0 => r.done.push(format!(
+                        "Downloaded {}",
+                        crate::widgets::count(a.found, "image", "images")
+                    )),
                     Ok(_) => {}
                     Err(e) => r.errors.push(format!("Artwork: {e}")),
                 }
@@ -839,8 +875,8 @@ impl RomApp {
             if lists {
                 match tabularium_core::compat::refresh_lists(&lib, &fetch, rep) {
                     Ok(a) => r.done.push(format!(
-                        "Updated compatibility ratings ({} game(s) rated)",
-                        a.games
+                        "Updated compatibility ratings ({} rated)",
+                        crate::widgets::count(a.games, "game", "games")
                     )),
                     Err(e) => r.errors.push(format!("Compatibility: {e}")),
                 }
@@ -854,8 +890,8 @@ impl RomApp {
                     rep,
                 ) {
                     Ok(a) => r.done.push(format!(
-                        "Checked RetroAchievements ({} game(s) have achievements)",
-                        a.yes
+                        "Checked RetroAchievements ({} achievements)",
+                        crate::widgets::count(a.yes, "game has", "games have")
                     )),
                     Err(e) => r.errors.push(format!("RetroAchievements: {e}")),
                 }
@@ -941,9 +977,12 @@ impl RomApp {
                 .filter(|c| c.new_system != c.rom.system)
                 .count();
             ui.label(
-                RichText::new(format!("{} name(s) to fix", rep.changes.len()))
-                    .strong()
-                    .size(crate::themes::fs(15.0)),
+                RichText::new(format!(
+                    "{} to fix",
+                    crate::widgets::count(rep.changes.len(), "name", "names")
+                ))
+                .strong()
+                .size(crate::themes::fs(15.0)),
             );
             if moved > 0 {
                 ui.label(format!("{moved} of them move to a different system"));
@@ -995,8 +1034,8 @@ impl RomApp {
         let bytes: u64 = results.iter().map(|r| r.rom.total_size).sum();
         ui.label(
             RichText::new(format!(
-                "{} ROM(s) to remove · {}",
-                results.len(),
+                "{} to remove · {}",
+                crate::widgets::count(results.len(), "ROM", "ROMs"),
                 human_size(bytes)
             ))
             .strong()
@@ -1064,14 +1103,17 @@ impl RomApp {
         };
         let n = lost.missing.len();
         ui.label(
-            RichText::new(format!("{n} game(s) have no files"))
-                .strong()
-                .size(crate::themes::fs(16.0)),
+            RichText::new(format!(
+                "{} no files",
+                crate::widgets::count(n, "game has", "games have")
+            ))
+            .strong()
+            .size(crate::themes::fs(16.0)),
         );
         if lost.restored + lost.found > 0 {
             ui.label(format!(
-                "Repair found and put back {} other game(s).",
-                lost.restored + lost.found
+                "Repair found and put back {}.",
+                crate::widgets::count(lost.restored + lost.found, "other game", "other games")
             ));
         }
         ui.label(
@@ -1141,7 +1183,8 @@ impl RomApp {
                     self.clean.missing_files = Some(0);
                     self.reload();
                     self.notify(format!(
-                        "Removed {k} game(s) without files from the library."
+                        "Removed {} without files from the library.",
+                        crate::widgets::count(k, "game", "games")
                     ));
                 }
                 Some(Err(e)) => self.notify_err(e.to_string()),
@@ -1202,7 +1245,14 @@ impl RomApp {
         );
         let rated = self.data.ratings.len();
         let lists = self.data.compat_lists.clone();
-        ui.label(RichText::new(format!("{rated} game(s) rated · {} list(s)", lists.len())).weak());
+        ui.label(
+            RichText::new(format!(
+                "{} rated · {}",
+                crate::widgets::count(rated, "game", "games"),
+                crate::widgets::count(lists.len(), "list", "lists")
+            ))
+            .weak(),
+        );
         let linked = lists.iter().any(|l| l.url.is_some());
         if ui
             .add_enabled(
@@ -1229,7 +1279,10 @@ impl RomApp {
                         remove = Some(l.name.clone());
                     }
                     ui.label(RichText::new(&l.name).strong());
-                    ui.label(format!("· {} rating(s)", l.rows));
+                    ui.label(format!(
+                        "· {}",
+                        crate::widgets::count(l.rows, "rating", "ratings")
+                    ));
                     let for_what = match &l.chip {
                         Some(c) => widgets::chip_label(c, &mine),
                         None => "the devices it names".into(),
@@ -1392,9 +1445,12 @@ impl RomApp {
         let list = &self.clean.conflicts;
         let same = list.iter().filter(|c| c.same_content).count();
         ui.label(
-            RichText::new(format!("{} name(s) already taken", list.len()))
-                .strong()
-                .size(crate::themes::fs(15.0)),
+            RichText::new(format!(
+                "{} already taken",
+                crate::widgets::count(list.len(), "name", "names")
+            ))
+            .strong()
+            .size(crate::themes::fs(15.0)),
         );
         ui.label(
             "These ROMs couldn't take their new name because another ROM in the library \

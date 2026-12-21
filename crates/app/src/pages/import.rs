@@ -35,7 +35,7 @@ impl RomApp {
     pub fn import_page(&mut self, ui: &mut Ui) {
         page_title(
             ui,
-            "Import ROMs",
+            "Import",
             "Each file's system is worked out and it's filed into the library.",
         );
         if let Some(svc) = self
@@ -246,34 +246,39 @@ impl RomApp {
 fn import_results(ui: &mut Ui, rep: &ImportReport, dry: bool) {
     let verb = if dry { "Would add" } else { "Added" };
     let head = format!(
-        "{verb} {} ROM(s) · {} duplicate(s) skipped · {} not identified",
-        rep.added_total(),
-        rep.duplicates.len(),
+        "{verb} {} · {} skipped · {} not identified",
+        crate::widgets::count(rep.added_total(), "ROM", "ROMs"),
+        crate::widgets::count(rep.duplicates.len(), "duplicate", "duplicates"),
         rep.unknown.len()
     );
     ui.label(RichText::new(head).strong().size(crate::themes::fs(15.0)));
     if rep.duplicates_trashed > 0 {
         ui.label(format!(
-            "{} duplicate(s) the library already had were moved to its Trash (Library → Trash), \
+            "{} the library already had {} moved to its Trash (Library → Trash), \
              so the source folder could be emptied. Restore or empty them from there.",
-            rep.duplicates_trashed
+            crate::widgets::count(rep.duplicates_trashed, "duplicate", "duplicates"),
+            crate::widgets::agree(rep.duplicates_trashed, "was", "were")
         ));
     }
     if rep.from_cloud > 0 {
         ui.colored_label(
             widgets::warn_color(ui),
             format!(
-                "{} file(s) were stored only in iCloud and had to be downloaded first, which is slow. \
+                "{} stored only in iCloud and had to be downloaded first, which is slow. \
                  Before importing, right-click the folder in Finder and choose Download Now \
                  (or Keep Downloaded).",
-                rep.from_cloud
+                crate::widgets::count(rep.from_cloud, "file was", "files were")
             ),
         );
     }
     if rep.compat_rated > 0 {
         ui.label(format!(
-            "{} game(s) in the library have device compatibility ratings from your lists.",
-            rep.compat_rated
+            "{} device compatibility ratings from your lists.",
+            crate::widgets::count(
+                rep.compat_rated,
+                "game in the library has",
+                "games in the library have"
+            )
         ));
     }
     if rep.cancelled {
@@ -294,7 +299,7 @@ fn import_results(ui: &mut Ui, rep: &ImportReport, dry: bool) {
             });
     }
     if !rep.unknown.is_empty() {
-        egui::CollapsingHeader::new(format!("Couldn't identify {} file(s)", rep.unknown.len())).show(ui, |ui| {
+        egui::CollapsingHeader::new(format!("Couldn't identify {}", crate::widgets::count(rep.unknown.len(), "file", "files"))).show(ui, |ui| {
             ui.label(RichText::new(
                 "Put these in a folder named after their system (e.g. 'PS1', 'megadrive') and import again, \
                  or pick the system in Options above.",
@@ -305,14 +310,15 @@ fn import_results(ui: &mut Ui, rep: &ImportReport, dry: bool) {
         });
     }
     if !rep.duplicates.is_empty() {
-        egui::CollapsingHeader::new(format!("{} duplicate(s) skipped", rep.duplicates.len())).show(
-            ui,
-            |ui| {
-                for (p, of) in rep.duplicates.iter().take(500) {
-                    ui.label(format!("{}  = {of}", p.display()));
-                }
-            },
-        );
+        egui::CollapsingHeader::new(format!(
+            "{} skipped",
+            crate::widgets::count(rep.duplicates.len(), "duplicate", "duplicates")
+        ))
+        .show(ui, |ui| {
+            for (p, of) in rep.duplicates.iter().take(500) {
+                ui.label(format!("{}  = {of}", p.display()));
+            }
+        });
     }
     for (title, list) in [("Name conflicts", &rep.conflicts), ("Errors", &rep.errors)] {
         if !list.is_empty() {

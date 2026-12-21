@@ -325,8 +325,8 @@ impl ConvertReport {
 
     pub fn summary(&self) -> String {
         let mut s = format!(
-            "Converted {} game(s) to CHD, saving {}",
-            self.converted,
+            "Converted {} to CHD, saving {}",
+            crate::count(self.converted, "game", "games"),
             crate::human_size(self.saved())
         );
         if self.converted > 0 {

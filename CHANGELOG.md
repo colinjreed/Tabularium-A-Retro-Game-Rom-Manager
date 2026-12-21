@@ -15,6 +15,20 @@
   and easier to read (about 6:1 contrast instead of 2.7:1).
 - The sidebar now shows an outline around the item that has keyboard
   focus.
+- Switched-off buttons are fainter, and resting the pointer on one says
+  what's needed first (for example, choosing the card's folder).
+- A search or filter that matches nothing now says so, with a button to
+  clear them, instead of showing an empty table. The SD cards page offers
+  to set up *another* card when you already have one.
+- The Library's filters wrap onto another line when space is short, the
+  device filter is the same size as the others, and the Genre column is
+  wider.
+- Small print (notes, the library's path) is larger and easier to read.
+- Every page's heading sits in the same place, and the Import and BIOS
+  pages are named as in the sidebar.
+- Counts read naturally ("1 game", "3 games") instead of "game(s)". The SD
+  card's third tab is now *Copy*, and "Mark as, on" is now "Rate how it
+  runs on".
 
 ### Fixed
 - A game with a long file name, or a small window, no longer pushes the

@@ -203,8 +203,9 @@ pub fn read_card(
     }
     lib.commit()?;
     rep.log(format!(
-        "Play history: {} game(s) on the card, {} updated in the library.",
-        report.found, report.updated
+        "Play history: {} on the card, {} updated in the library.",
+        crate::count(report.found, "game", "games"),
+        report.updated
     ));
     Ok(report)
 }

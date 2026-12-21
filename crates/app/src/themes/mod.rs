@@ -682,7 +682,7 @@ pub fn apply(ctx: &Context, id: ThemeId, base: &(egui::Style, egui::Style)) {
     };
     style
         .text_styles
-        .insert(TextStyle::Small, FontId::new(10.0 * bs, body.clone()));
+        .insert(TextStyle::Small, FontId::new(11.0 * bs, body.clone()));
     style
         .text_styles
         .insert(TextStyle::Body, FontId::new(13.0 * bs, body.clone()));
