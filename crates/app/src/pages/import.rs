@@ -92,7 +92,7 @@ impl RomApp {
                         // Centre the two buttons.
                         let w = 250.0;
                         ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
-                        if ui.button("Choose folders…").clicked() {
+                        if crate::widgets::primary_button(ui, true, "Choose folders…").clicked() {
                             if let Some(ps) = rfd::FileDialog::new().pick_folders() {
                                 self.import.sources.extend(ps);
                             }

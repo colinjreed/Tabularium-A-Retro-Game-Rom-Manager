@@ -32,6 +32,8 @@ pub struct Settings {
     pub my_devices: Vec<String>,
     /// RetroAchievements web API key (kept like the passwords).
     pub retroachievements_key: String,
+    /// The sidebar is collapsed to a strip of icons.
+    pub nav_collapsed: bool,
 }
 
 impl Default for Settings {
@@ -51,6 +53,7 @@ impl Default for Settings {
             boot_screen: true,
             my_devices: vec![],
             retroachievements_key: String::new(),
+            nav_collapsed: false,
         }
     }
 }

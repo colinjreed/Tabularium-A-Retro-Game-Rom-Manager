@@ -44,6 +44,10 @@ impl Page {
     }
 }
 
+/// The sidebar's width, and its width when collapsed to icons.
+const NAV_WIDE: f32 = 180.0;
+const NAV_NARROW: f32 = 60.0;
+
 /// Cached library contents for fast UI.
 #[derive(Default)]
 pub struct LibData {
@@ -110,10 +114,15 @@ impl RomApp {
             st.interaction.selectable_labels = false;
             st
         };
-        let base_styles = (
+        let mut base_styles = (
             tweak((*cc.egui_ctx.style_of(egui::Theme::Dark)).clone()),
             tweak((*cc.egui_ctx.style_of(egui::Theme::Light)).clone()),
         );
+        // egui's own faint grey is about 2.7:1 against the background, too
+        // faint for the hints and status lines that use it; these are 4.5:1
+        // or better.
+        base_styles.0.visuals.weak_text_color = Some(Color32::from_gray(150));
+        base_styles.1.visuals.weak_text_color = Some(Color32::from_gray(100));
 
         let mut settings = Settings::load(cc.storage);
         tabularium_core::systems::set_name_region(settings.system_names);
@@ -548,29 +557,47 @@ impl RomApp {
     // ------------------------------------------------------------------ shell
 
     fn nav(&mut self, ui: &mut Ui) {
+        let narrow = self.settings.nav_collapsed;
         ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            let ink = themes::side_heading_ink();
-            if themes::has_pixel_icons() {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
-                let col = ink.unwrap_or_else(|| ui.visuals().strong_text_color());
-                themes::paint_icon(ui.painter(), r, Icon::Logo, col);
-            } else {
-                ui.label(RichText::new("🎮").size(22.0));
-            }
-            let mut title = themes::head("Tabularium", 19.0).strong();
-            if let Some(ink) = ink {
-                title = title.color(ink);
-            }
-            ui.label(title);
-        });
+        if narrow {
+            ui.vertical_centered(|ui| {
+                if themes::nav_toggle(ui, true).clicked() {
+                    self.settings.nav_collapsed = false;
+                }
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                let ink = themes::side_heading_ink();
+                if themes::has_pixel_icons() {
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+                    let col = ink.unwrap_or_else(|| ui.visuals().strong_text_color());
+                    themes::paint_icon(ui.painter(), r, Icon::Logo, col);
+                } else {
+                    ui.label(RichText::new("🎮").size(22.0));
+                }
+                let mut title = themes::head("Tabularium", 19.0).strong();
+                if let Some(ink) = ink {
+                    title = title.color(ink);
+                }
+                ui.label(title);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if themes::nav_toggle(ui, false).clicked() {
+                        self.settings.nav_collapsed = true;
+                    }
+                });
+            });
+        }
         ui.add_space(14.0);
         for p in Page::ALL {
             let (icon, emoji, name) = p.label();
-            if themes::nav_item(ui, self.page == p, icon, emoji, name).clicked() {
+            if themes::nav_item(ui, self.page == p, icon, emoji, name, narrow).clicked() {
                 self.page = p;
             }
+        }
+        if narrow {
+            return;
         }
         // Line art in the empty space above the library footer.
         let rest = ui.available_rect_before_wrap();
@@ -707,7 +734,7 @@ impl RomApp {
                         .labelled_by(l.id);
                 });
                 ui.label("Where to put it:");
-                if let Some(parent) = widgets::folder_field(
+                if let Some(parent) = widgets::folder_field_primary(
                     ui,
                     "new-lib",
                     None,
@@ -734,7 +761,7 @@ impl RomApp {
                           version work too).",
                 );
                 if let Some(p) =
-                    widgets::folder_field(ui, "open-lib", None, "Library folder", "Open")
+                    widgets::folder_field_primary(ui, "open-lib", None, "Library folder", "Open")
                 {
                     if Library::is_library(&p) {
                         self.open_library(p);
@@ -948,7 +975,11 @@ impl eframe::App for RomApp {
                 &style,
             ))
             .resizable(false)
-            .exact_size(180.0)
+            .exact_size(if self.settings.nav_collapsed {
+                NAV_NARROW
+            } else {
+                NAV_WIDE
+            })
             .show(ui, |ui| {
                 crate::themes::paint_panel(ui, crate::themes::Area::Side, &mut self.theme_tex);
                 self.nav(ui)

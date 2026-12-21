@@ -323,14 +323,9 @@ fn paint_button(painter: &Painter, rect: Rect, t: &Theme, selected: bool, hovere
 }
 
 /// A sidebar menu entry in the current theme's style.
-pub fn nav_item(ui: &mut Ui, selected: bool, icon: Icon, emoji: &str, text: &str) -> Response {
-    let t = theme(current());
-    let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
-    let rect = rect.shrink2(Vec2::new(2.0, 1.0));
-    let painter = ui.painter();
-    paint_button(painter, rect, &t, selected, resp.hovered(), ui);
-    let fg = if t.id == ThemeId::Standard {
+/// The text and icon colour for a sidebar item.
+fn nav_ink(ui: &Ui, t: &Theme, selected: bool) -> Color32 {
+    if t.id == ThemeId::Standard {
         if selected {
             ui.visuals().selection.stroke.color
         } else {
@@ -340,11 +335,48 @@ pub fn nav_item(ui: &mut Ui, selected: bool, icon: Icon, emoji: &str, text: &str
         t.side.map_or(t.p.sel_fg, |s| s.sel_ink)
     } else {
         t.side.map_or(t.p.fg, |s| s.ink)
+    }
+}
+
+/// An outline around a sidebar control that has keyboard focus, like the
+/// one ordinary buttons get.
+fn paint_focus(ui: &Ui, rect: Rect, resp: &Response) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            4,
+            Stroke::new(1.0, ui.visuals().widgets.hovered.fg_stroke.color),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// A sidebar menu item. `narrow` draws the icon alone, for the collapsed
+/// sidebar; the name then shows on hover (and is still the item's name for
+/// screen readers).
+pub fn nav_item(
+    ui: &mut Ui,
+    selected: bool,
+    icon: Icon,
+    emoji: &str,
+    text: &str,
+    narrow: bool,
+) -> Response {
+    let t = theme(current());
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
+    let rect = rect.shrink2(Vec2::new(2.0, 1.0));
+    let painter = ui.painter();
+    paint_button(painter, rect, &t, selected, resp.hovered(), ui);
+    let fg = nav_ink(ui, &t, selected);
+    let icon_rect = if narrow {
+        Rect::from_center_size(rect.center(), Vec2::splat(24.0))
+    } else {
+        Rect::from_min_size(
+            Pos2::new(rect.left() + 10.0, rect.center().y - 12.0),
+            Vec2::splat(24.0),
+        )
     };
-    let icon_rect = Rect::from_min_size(
-        Pos2::new(rect.left() + 10.0, rect.center().y - 12.0),
-        Vec2::splat(24.0),
-    );
     if dots(t.id).is_some() {
         paint_icon(painter, icon_rect, icon, fg);
     } else {
@@ -356,17 +388,61 @@ pub fn nav_item(ui: &mut Ui, selected: bool, icon: Icon, emoji: &str, text: &str
             fg,
         );
     }
-    let family = TextStyle::Body.resolve(ui.style()).family;
-    painter.text(
-        Pos2::new(rect.left() + 44.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        FontId::new(super::fs(15.0), family),
-        fg,
-    );
+    if !narrow {
+        let family = TextStyle::Body.resolve(ui.style()).family;
+        painter.text(
+            Pos2::new(rect.left() + 44.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            FontId::new(super::fs(15.0), family),
+            fg,
+        );
+    }
+    paint_focus(ui, rect, &resp);
     // Name it for screen readers (and UI tests): it's painted, not a label.
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, text));
+    let resp = if narrow {
+        resp.on_hover_text(text)
+    } else {
+        resp
+    };
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The small button that collapses the sidebar to its icons, or widens it
+/// again: two chevrons pointing the way it will go.
+pub fn nav_toggle(ui: &mut Ui, collapsed: bool) -> Response {
+    let t = theme(current());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, 4, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let ink = super::side_heading_ink().unwrap_or_else(|| nav_ink(ui, &t, false));
+    let c = rect.center();
+    let (h, w) = (4.5, 3.0);
+    // Pointing right to expand, left to collapse.
+    let dir = if collapsed { 1.0 } else { -1.0 };
+    for dx in [-3.0, 3.0] {
+        let x = c.x + dx;
+        ui.painter().line(
+            vec![
+                Pos2::new(x - dir * w / 2.0, c.y - h),
+                Pos2::new(x + dir * w / 2.0, c.y),
+                Pos2::new(x - dir * w / 2.0, c.y + h),
+            ],
+            Stroke::new(1.5, ink),
+        );
+    }
+    paint_focus(ui, rect, &resp);
+    let label = if collapsed {
+        "Expand the sidebar"
+    } else {
+        "Collapse the sidebar"
+    };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    resp.on_hover_text(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 // ------------------------------------------------------------------ sidebar art
