@@ -892,6 +892,12 @@ pub enum ImportOutcome {
     Imported(String),
     AlreadyPresent(String),
     BadHash(String),
+    /// A BIOS known only by its name (such as neogeo.zip) is already in the
+    /// library with different contents. It's kept: it may be the one that
+    /// matches your games, so it's never overwritten.
+    KeptExisting(String),
+    /// The file couldn't be copied; says why.
+    Failed(String),
 }
 
 fn known_by_md5(h: &str) -> Option<&'static BiosFile> {
@@ -951,11 +957,22 @@ pub fn import_files(
                 out.push((p, ImportOutcome::AlreadyPresent(bf.name.into())));
                 continue;
             }
+            // A name-only BIOS has no known-good checksum, so a different
+            // file of that name in the library can't be judged worse than
+            // this one: keep it. (A checksum-known one that's there is a bad
+            // dump, so replacing it with a good one is right.)
+            if bf.md5.is_empty() && target.exists() {
+                out.push((p, ImportOutcome::KeptExisting(bf.name.into())));
+                continue;
+            }
             if !dry_run {
-                if let Some(parent) = target.parent() {
-                    let _ = fs::create_dir_all(parent);
+                let copied = match target.parent() {
+                    Some(parent) => fs::create_dir_all(parent),
+                    None => Ok(()),
                 }
-                if fs::copy(&p, &target).is_err() {
+                .and_then(|_| copy_replacing(&p, &target));
+                if let Err(e) = copied {
+                    out.push((p, ImportOutcome::Failed(format!("{}: {e}", bf.name))));
                     continue;
                 }
             }
@@ -963,6 +980,19 @@ pub fn import_files(
         }
     }
     out
+}
+
+/// Copy through a temporary file, so a failed copy never leaves a cut-short
+/// BIOS where a whole one was.
+fn copy_replacing(src: &Path, target: &Path) -> std::io::Result<()> {
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(".partial");
+    let tmp = PathBuf::from(tmp);
+    let res = fs::copy(src, &tmp).and_then(|_| fs::rename(&tmp, target));
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
 }
 
 #[derive(Debug, Clone, Default)]

@@ -235,11 +235,71 @@ pub fn copy_path(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
-fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if fs::rename(src, dst).is_err() {
-        // Different drive: copy then delete.
-        copy_path(src, dst)?;
-        remove_path(src)?;
+/// Move a file or folder. Only a move to another drive copies and then
+/// deletes; any other failure (a file held open by an emulator, say) is
+/// returned as it is, so no stray copy is left behind. If the copy or the
+/// delete fails, the original is kept whole and the copy is removed.
+pub(crate) fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => copy_then_delete(src, dst),
+        Err(e) => Err(e),
+    }
+}
+
+fn copy_then_delete(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if let Err(e) = copy_path(src, dst) {
+        let _ = remove_path(dst);
+        return Err(e);
+    }
+    if let Err(e) = remove_path(src) {
+        // A file that can't be deleted is still whole. A folder may have
+        // lost some of its files: put those back from the copy first.
+        if src.is_dir() {
+            put_back_missing(dst, src)?;
+        }
+        let _ = remove_path(dst);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Copy anything under `from` that's missing under `to`.
+fn put_back_missing(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from.is_dir() {
+        fs::create_dir_all(to)?;
+        for e in fs::read_dir(from)? {
+            let e = e?;
+            put_back_missing(&e.path(), &to.join(e.file_name()))?;
+        }
+    } else if !to.exists() {
+        fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+/// Move or copy a game's files to their places. If one fails, the ones
+/// already done are put back (or their copies removed), so a game with a
+/// sheet and tracks is never left half moved.
+fn place_files(pairs: &[(PathBuf, PathBuf)], move_files: bool) -> std::io::Result<()> {
+    for (i, (src, dst)) in pairs.iter().enumerate() {
+        let res = if move_files {
+            move_file(src, dst)
+        } else {
+            copy_path(src, dst).inspect_err(|_| {
+                let _ = remove_path(dst);
+            })
+        };
+        if let Err(e) = res {
+            for (src, dst) in pairs[..i].iter().rev() {
+                if move_files {
+                    let _ = move_file(dst, src);
+                } else {
+                    let _ = remove_path(dst);
+                }
+            }
+            return Err(e);
+        }
     }
     Ok(())
 }
@@ -712,13 +772,8 @@ impl Library {
         let dests: Vec<PathBuf> = std::iter::once(main_dest.clone())
             .chain(comp_dests)
             .collect();
-        for (src, dst) in rs.files().iter().zip(&dests) {
-            if move_files {
-                move_file(src, dst)?;
-            } else {
-                copy_path(src, dst)?;
-            }
-        }
+        let pairs: Vec<(PathBuf, PathBuf)> = rs.files().into_iter().zip(dests.clone()).collect();
+        place_files(&pairs, move_files)?;
         let stem = split_name(&main_dest).0;
         if sys.id == "scummvm" && main_dest.is_dir() {
             crate::folder_games::ensure_scummvm_id(&main_dest, &stem, Some(&rs.main));
@@ -943,7 +998,10 @@ impl Library {
             }
             let tx = self.db.unchecked_transaction()?;
             {
-                let mut st = tx.prepare_cached("DELETE FROM roms WHERE id = ?1")?;
+                // Only games still in the Trash: one restored meanwhile
+                // keeps its record.
+                let mut st =
+                    tx.prepare_cached("DELETE FROM roms WHERE id = ?1 AND status = 'trashed'")?;
                 for id in ids.iter() {
                     st.execute([id])?;
                 }
@@ -957,6 +1015,18 @@ impl Library {
                 break;
             }
             rep.progress(i, n, &r.stem);
+            // The list was made when emptying started. A game restored (or
+            // moved) since then is left alone, files and record.
+            // (A plain query: `get` loads every tag, too slow for a big Trash.)
+            let now = self
+                .db
+                .query_row(
+                    "SELECT * FROM roms WHERE id = ?1 AND status = 'trashed'",
+                    [r.id],
+                    Rom::from_row,
+                )
+                .optional()?;
+            let Some(r) = now else { continue };
             let mut left = false;
             for f in &r.files {
                 let p = self.root.join(f);
@@ -1049,14 +1119,18 @@ impl Library {
         if dest == src {
             return Ok(true);
         }
-        // Case-only renames are fine on case-insensitive disks.
-        let same_file =
+        // A rename that only changes capitals: on a disk that ignores case,
+        // the "new" name already exists because it *is* this file. On one
+        // that doesn't (Linux), it may be another file, which must not be
+        // overwritten.
+        let case_only =
             dest.to_string_lossy().to_lowercase() == src.to_string_lossy().to_lowercase();
+        let same_file = case_only && same_file::is_same_file(&src, &dest).unwrap_or(false);
         if (dest.exists() && !same_file) || self.path_taken(&rel(&self.root, &dest), rom.id)? {
             return Ok(false);
         }
         fs::create_dir_all(&dir)?;
-        if same_file {
+        if case_only {
             let tmp = dir.join(format!(".renaming-{}", rom.id));
             fs::rename(&src, &tmp)?;
             fs::rename(&tmp, &dest)?;
@@ -1442,5 +1516,55 @@ impl Library {
     pub fn commit(&self) -> Result<()> {
         self.db.execute_batch("COMMIT")?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(p: &Path, data: &[u8]) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, data).unwrap();
+    }
+
+    // Audit item 13: a move that fails for any reason other than crossing
+    // drives isn't turned into copy-then-delete, which left a stray copy.
+    #[test]
+    fn a_failed_move_leaves_no_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("Game");
+        write(&src.join("game.exe"), b"game");
+        // A folder that's already there, with something in it: the rename
+        // fails ("not empty"), and nothing may be copied into it.
+        let dst = tmp.path().join("Taken");
+        write(&dst.join("other.txt"), b"other");
+        assert!(move_file(&src, &dst).is_err());
+        assert!(src.join("game.exe").exists());
+        assert!(!dst.join("game.exe").exists());
+    }
+
+    // Audit item 13: a game of several files that fails part way is put
+    // back as it was.
+    #[test]
+    fn a_game_that_fails_part_way_is_put_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cue = tmp.path().join("src/Game.cue");
+        write(&cue, b"cue");
+        let missing = tmp.path().join("src/Game (Track 2).bin");
+        let lib = tmp.path().join("lib");
+        fs::create_dir_all(&lib).unwrap();
+        let pairs = vec![
+            (cue.clone(), lib.join("Game.cue")),
+            (missing, lib.join("Game (Track 2).bin")),
+        ];
+        assert!(place_files(&pairs, true).is_err());
+        assert!(cue.exists(), "the moved sheet is moved back");
+        assert!(!lib.join("Game.cue").exists());
+        assert!(place_files(&pairs, false).is_err());
+        assert!(
+            !lib.join("Game.cue").exists(),
+            "the copied sheet is removed"
+        );
     }
 }

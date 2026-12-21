@@ -255,25 +255,22 @@ impl RomApp {
             self.cards.error =
                 Some("Give this card a name (letters, numbers, spaces, . _ -).".into());
         } else {
-            let renamed = self
-                .cards
-                .saved_name
-                .as_deref()
-                .is_some_and(|s| s != col.name);
+            let saved = self.cards.saved_name.as_deref();
             let taken = self
                 .cards
                 .names
                 .as_ref()
-                .is_some_and(|n| n.contains(&col.name));
-            if (renamed || self.cards.saved_name.is_none()) && taken {
+                .is_some_and(|n| collection::name_taken(n, &col.name, saved));
+            if taken {
                 self.cards.error = Some(format!("There's already a card called '{}'.", col.name));
             } else {
-                if let Err(e) = col.save(lib) {
+                let res = match saved {
+                    Some(old) => col.save_renamed(lib, old),
+                    None => col.save(lib),
+                };
+                if let Err(e) = res {
                     self.cards.error = Some(e.to_string());
                 } else {
-                    if renamed {
-                        let _ = Collection::delete(lib, self.cards.saved_name.as_ref().unwrap());
-                    }
                     self.cards.saved_name = Some(col.name.clone());
                     self.cards.names = Some(collection::list(lib));
                 }

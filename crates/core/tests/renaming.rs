@@ -36,11 +36,15 @@ const SONIC: &[u8] = b"sonic genesis rom data";
 const STREETS: &[u8] = b"streets of rage rom";
 const COLUMNS_GG: &[u8] = b"columns game gear";
 const SHINOBI_GG_SMS: &[u8] = b"shinobi gg in sms format";
+const GUNSTAR_USA: &[u8] = b"gunstar heroes usa release";
+const GUNSTAR_JP: &[u8] = b"gunstar heroes japan release";
 
 fn fake_net() -> Fetcher {
     let genesis = dat(&[
         ("Sonic The Hedgehog (USA, Europe)", SONIC, "md"),
         ("Streets of Rage (World)", STREETS, "md"),
+        ("Gunstar Heroes (USA)", GUNSTAR_USA, "md"),
+        ("Gunstar Heroes (Japan)", GUNSTAR_JP, "md"),
     ]);
     let gg = dat(&[
         ("Columns (USA, Europe)", COLUMNS_GG, "gg"),
@@ -269,20 +273,32 @@ fn taken_names_can_be_merged_or_trashed() {
     );
     assert!(!sonic.same_content);
     // The listed dump wins the name over the unlisted one.
+    assert!(sonic.can_merge());
     assert!(!sonic.keeps_holder());
-    assert!(by("0001 - Gunstar").keeps_holder());
+    // Two different files, neither on the list: they may be two different
+    // games, so Merge won't trash either.
+    let gunstar = by("0001 - Gunstar");
+    assert!(!gunstar.can_merge());
 
     let merged = resolve_conflicts(
         &lib,
-        &[sonic.clone(), by("0001 - Gunstar")],
+        &[sonic.clone(), gunstar.clone()],
         Resolution::Merge,
         &Silent,
     )
     .unwrap();
-    assert_eq!((merged.merged, merged.errors.len()), (2, 0), "{merged:?}");
-    let trashed =
-        resolve_conflicts(&lib, &[by("0002 - Columns")], Resolution::Trash, &Silent).unwrap();
-    assert_eq!(trashed.trashed, 1);
+    assert_eq!((merged.merged, merged.errors.len()), (1, 1), "{merged:?}");
+    assert_eq!(lib.get(gunstar.change.rom.id).unwrap().status, "active");
+    assert_eq!(lib.roms(&[], "trashed").unwrap().len(), 1);
+    // Trash is still there for when you know it's a spare copy.
+    let trashed = resolve_conflicts(
+        &lib,
+        &[gunstar.clone(), by("0002 - Columns")],
+        Resolution::Trash,
+        &Silent,
+    )
+    .unwrap();
+    assert_eq!(trashed.trashed, 2);
 
     let active = lib.active().unwrap();
     let mut stems: Vec<&str> = active.iter().map(|r| r.stem.as_str()).collect();
@@ -304,9 +320,6 @@ fn taken_names_can_be_merged_or_trashed() {
         .unwrap(),
         SONIC
     );
-    let gunstar = active.iter().find(|r| r.stem == "Gunstar").unwrap();
-    assert!(gunstar.tags.contains("favourites"));
-    assert_eq!(gunstar.played, 1);
     // Nothing deleted: the copies that went are in the Trash.
     assert_eq!(lib.roms(&[], "trashed").unwrap().len(), 3);
 }
@@ -451,4 +464,65 @@ fn repair_finds_files_renamed_behind_the_librarys_back() {
     assert_eq!(lib.active().unwrap().len(), 2);
     assert!(dir.join("Not Gunstar.md").exists());
     assert!(lib.find_lost_files(&Silent).unwrap().missing.is_empty());
+}
+
+#[test]
+fn swapped_names_are_swapped_back() {
+    // A USA dump named as the Japan release and the reverse: each takes the
+    // other's name, and neither is reported as a clash or trashed.
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    write(&src.join("Genesis/Gunstar Heroes (USA).md"), GUNSTAR_JP);
+    write(&src.join("Genesis/Gunstar Heroes (Japan).md"), GUNSTAR_USA);
+    let lib = Library::create(&tmp.path().join("lib")).unwrap();
+    import(&lib, &[src], &ImportOptions::default(), &Silent).unwrap();
+    assert_eq!(lib.active().unwrap().len(), 2);
+
+    let mut dats = Dats::new(tmp.path().join("cache"), fake_net());
+    let rep = fix_library(&lib, Some(&mut dats), false, true, &Silent).unwrap();
+    assert_eq!(
+        (rep.applied, rep.conflicts.len(), rep.errors.len()),
+        (2, 0, 0),
+        "{rep:?}"
+    );
+    let dir = lib.root.join("roms/genesis");
+    assert_eq!(
+        fs::read(dir.join("Gunstar Heroes (USA).md")).unwrap(),
+        GUNSTAR_USA
+    );
+    assert_eq!(
+        fs::read(dir.join("Gunstar Heroes (Japan).md")).unwrap(),
+        GUNSTAR_JP
+    );
+    assert_eq!(
+        fs::read_dir(&dir).unwrap().count(),
+        2,
+        "no temporary files left"
+    );
+    assert!(lib.roms(&[], "trashed").unwrap().is_empty());
+}
+
+#[test]
+fn a_name_freed_by_another_rename_is_taken() {
+    // "Gunstar Heroes (USA).md" holds the Japan game; the USA game is
+    // numbered. The Japan game moves to its own name first, freeing the USA
+    // name, which isn't reported as taken.
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    write(&src.join("Genesis/001 Gunstar.md"), GUNSTAR_USA);
+    write(&src.join("Genesis/Gunstar Heroes (USA).md"), GUNSTAR_JP);
+    let lib = Library::create(&tmp.path().join("lib")).unwrap();
+    import(&lib, &[src], &ImportOptions::default(), &Silent).unwrap();
+    let mut dats = Dats::new(tmp.path().join("cache"), fake_net());
+    let rep = fix_library(&lib, Some(&mut dats), false, true, &Silent).unwrap();
+    assert_eq!((rep.applied, rep.conflicts.len()), (2, 0), "{rep:?}");
+    let dir = lib.root.join("roms/genesis");
+    assert_eq!(
+        fs::read(dir.join("Gunstar Heroes (USA).md")).unwrap(),
+        GUNSTAR_USA
+    );
+    assert_eq!(
+        fs::read(dir.join("Gunstar Heroes (Japan).md")).unwrap(),
+        GUNSTAR_JP
+    );
 }

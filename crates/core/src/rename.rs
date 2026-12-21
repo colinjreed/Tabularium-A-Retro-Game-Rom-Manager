@@ -117,13 +117,32 @@ pub struct Conflict {
     pub holder: Option<Rom>,
     /// Both files have the same contents: the same game twice.
     pub same_content: bool,
+    /// The ROM that has the name matches the official list by checksum: it
+    /// is a good copy of some game, whatever it's called.
+    pub holder_official: bool,
 }
 
 impl Conflict {
+    /// Whether this ROM matched the official list by checksum.
+    fn renamed_official(&self) -> bool {
+        self.change.why == "official name"
+    }
+
+    /// Whether Merge may keep one copy and trash the other. Only when the
+    /// two files are the same, or when exactly one of them matches the
+    /// official list (the other is then an unlisted copy of that game).
+    /// Two different files that are both listed, or both unlisted, may be
+    /// two different good games (a USA and a Japan release with swapped
+    /// names, say), so Merge leaves them alone.
+    pub fn can_merge(&self) -> bool {
+        self.holder.is_some()
+            && (self.same_content || self.renamed_official() != self.holder_official)
+    }
+
     /// Which copy a merge keeps: the one already named, unless this ROM
     /// matched the official list by checksum and the other file doesn't.
     pub fn keeps_holder(&self) -> bool {
-        self.same_content || self.change.why != "official name"
+        self.same_content || !self.renamed_official() || self.holder_official
     }
 }
 
@@ -286,37 +305,155 @@ pub fn fix_library(
             }
         }
     }
-    if apply {
-        // No transaction around this: each rename moves a file on disk at
-        // once, so it's recorded at once too. Inside one long transaction an
-        // error or quitting part way undid every record while the files kept
-        // their new names, and those games showed up as missing.
-        let n = report.changes.len();
-        for (i, c) in report.changes.iter().enumerate() {
-            rep.progress(i, n, &c.new_stem);
-            match lib.relocate_rom(&c.rom, &c.new_system, &c.new_stem) {
-                Ok(true) => report.applied += 1,
-                Ok(false) => {
-                    let holder = lib
-                        .find_by_path(&lib.target_path(&c.rom, &c.new_system, &c.new_stem))
-                        .ok()
-                        .flatten()
-                        .filter(|h| h.id != c.rom.id);
-                    let same_content = holder
-                        .as_ref()
-                        .is_some_and(|h| h.crc.is_some() && h.crc == c.rom.crc);
-                    report.conflicts.push(Conflict {
-                        change: c.clone(),
-                        holder,
-                        same_content,
-                    });
-                }
-                Err(e) => report.errors.push(format!("{}: {e}", c.rom.stem)),
-            }
-        }
+    if apply && !rep.cancelled() {
+        apply_changes(lib, dats, &mut report, rep)?;
     }
     rep.progress(1, 1, "Done");
     Ok(report)
+}
+
+/// Temporary name for a game moved aside so another can take its name.
+fn aside_stem(rom: &Rom) -> String {
+    format!("{} (renaming {})", rom.stem, rom.id)
+}
+
+/// Rename the games in `report.changes`.
+///
+/// No transaction around this: each rename moves a file on disk at once, so
+/// it's recorded at once too. Inside one long transaction an error or
+/// quitting part way undid every record while the files kept their new
+/// names, and those games showed up as missing.
+///
+/// A name held by another game that is itself being renamed in this run is
+/// waited for, and names that swap round (a USA file named as the Japan one
+/// and the reverse) go through a temporary name, so neither game is
+/// reported as a clash.
+fn apply_changes(
+    lib: &Library,
+    mut dats: Option<&mut Dats>,
+    report: &mut FixReport,
+    rep: &dyn Reporter,
+) -> Result<()> {
+    let n = report.changes.len();
+    // Changes still to do, by ROM id, with the ROM as it is now.
+    let mut pending: Vec<(NameChange, Rom)> = report
+        .changes
+        .iter()
+        .map(|c| (c.clone(), c.rom.clone()))
+        .collect();
+    // Games moved to a temporary name, with the name they had.
+    let mut aside: Vec<(i64, String, String)> = vec![];
+    let mut done = 0;
+    while !pending.is_empty() {
+        let mut progress = false;
+        let mut waiting: Vec<(NameChange, Rom)> = vec![];
+        let ids: std::collections::HashSet<i64> = pending.iter().map(|(_, r)| r.id).collect();
+        for (c, rom) in std::mem::take(&mut pending) {
+            if rep.cancelled() {
+                waiting.push((c, rom));
+                continue;
+            }
+            rep.progress(done, n, &c.new_stem);
+            match lib.relocate_rom(&rom, &c.new_system, &c.new_stem) {
+                Ok(true) => {
+                    report.applied += 1;
+                    done += 1;
+                    progress = true;
+                    aside.retain(|(id, ..)| *id != rom.id);
+                }
+                Ok(false) => {
+                    let holder = lib
+                        .find_by_path(&lib.target_path(&rom, &c.new_system, &c.new_stem))
+                        .ok()
+                        .flatten()
+                        .filter(|h| h.id != rom.id);
+                    // The game with the name is moving too: try again after.
+                    if holder
+                        .as_ref()
+                        .is_some_and(|h| h.status == "active" && ids.contains(&h.id))
+                    {
+                        waiting.push((c, rom));
+                        continue;
+                    }
+                    let same_content = holder
+                        .as_ref()
+                        .is_some_and(|h| h.crc.is_some() && h.crc == c.rom.crc);
+                    let holder_official = match (&holder, dats.as_deref_mut()) {
+                        (Some(h), Some(d)) => is_official(lib, d, h),
+                        _ => false,
+                    };
+                    report.conflicts.push(Conflict {
+                        change: NameChange { rom, ..c },
+                        holder,
+                        same_content,
+                        holder_official,
+                    });
+                    done += 1;
+                    progress = true;
+                }
+                Err(e) => {
+                    report.errors.push(format!("{}: {e}", c.rom.stem));
+                    done += 1;
+                    progress = true;
+                }
+            }
+        }
+        if rep.cancelled() {
+            break;
+        }
+        if !progress && !waiting.is_empty() {
+            // Every one left waits on another: names going round in a
+            // circle. Move one aside to break it.
+            let (c, rom) = waiting.remove(0);
+            let tmp = aside_stem(&rom);
+            match lib.relocate_rom(&rom, &rom.system, &tmp) {
+                Ok(true) => {
+                    aside.push((rom.id, rom.system.clone(), rom.stem.clone()));
+                    let moved = lib.get(rom.id)?;
+                    waiting.push((c, moved));
+                }
+                _ => {
+                    report.errors.push(format!(
+                        "{}: couldn't swap names with another game",
+                        c.rom.stem
+                    ));
+                    done += 1;
+                }
+            }
+        }
+        pending = waiting;
+    }
+    // Games moved aside that didn't get their new name (stopped part way,
+    // or the name turned out to be taken) get their own name back.
+    for (id, system, stem) in aside {
+        if let Ok(rom) = lib.get(id) {
+            let back = matches!(lib.relocate_rom(&rom, &system, &stem), Ok(true));
+            if let Ok(now) = lib.get(id) {
+                for c in report
+                    .conflicts
+                    .iter_mut()
+                    .filter(|c| c.change.rom.id == id)
+                {
+                    c.change.rom = now.clone();
+                }
+            }
+            if !back {
+                report.errors.push(format!(
+                    "{stem}: left as \"{}\" after stopping; rename it back by hand",
+                    rom.stem
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether a library ROM's file matches the official list by checksum.
+fn is_official(lib: &Library, d: &mut Dats, r: &Rom) -> bool {
+    let Some(crc) = &r.crc else { return false };
+    let crcs = dats::candidate_crcs(&lib.abspath(&r.path), crc);
+    let hint = detect::folder_hint(Path::new(r.source_path().unwrap_or("")), None).map(|h| h.id);
+    d.identify(&crcs, &r.system, hint).is_some()
 }
 
 /// What to do with ROMs whose new name was taken.
@@ -391,6 +528,13 @@ fn resolve_one(lib: &Library, c: &Conflict, how: Resolution) -> Result<bool> {
             "the file with that name isn't one of the library's; move it away or use Trash".into(),
         ));
     };
+    if !c.can_merge() {
+        return Err(crate::Error::Other(format!(
+            "it and {} are different files and may be different games, so neither was \
+             trashed; use Trash if you're sure this one is a spare copy",
+            holder.stem
+        )));
+    }
     if c.keeps_holder() {
         lib.merge_details(holder.id, &rom)?;
         lib.trash(&rom, &format!("merged into {}", holder.stem))?;

@@ -84,6 +84,33 @@ pub fn valid_name(name: &str) -> bool {
         && !name.starts_with('.')
 }
 
+/// `relp` under `card`, if it's a plain relative path (no "..", no drive or
+/// leading slash) that stays inside the card.
+pub(crate) fn inside_card(card: &Path, relp: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let p = Path::new(relp);
+    if relp.is_empty()
+        || relp.contains('\\')
+        || !p
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return None;
+    }
+    let target = card.join(p);
+    target.starts_with(card).then_some(target)
+}
+
+/// Whether `name` is taken by another saved setup than `current` (the one
+/// being edited). Capitals don't count: "miyoo" and "Miyoo" would be the
+/// same file on Windows and Mac.
+pub fn name_taken(names: &[String], name: &str, current: Option<&str>) -> bool {
+    let lower = name.to_lowercase();
+    names
+        .iter()
+        .any(|n| n.to_lowercase() == lower && Some(n.as_str()) != current)
+}
+
 fn path_for(lib: &Library, name: &str) -> Result<PathBuf> {
     if !valid_name(name) {
         return Err(Error::Other(
@@ -108,6 +135,36 @@ impl Collection {
         let p = path_for(lib, &self.name)?;
         fs::create_dir_all(p.parent().unwrap())?;
         fs::write(p, serde_json::to_vec_pretty(self).unwrap())?;
+        Ok(())
+    }
+
+    /// Save under a new name and remove the setup saved as `old`. Names
+    /// that differ only in capitals ("Miyoo" and "miyoo") are the same file
+    /// on Windows and Mac, so that file is renamed rather than saved over
+    /// and then deleted.
+    pub fn save_renamed(&self, lib: &Library, old: &str) -> Result<()> {
+        let old_p = path_for(lib, old)?;
+        let new_p = path_for(lib, &self.name)?;
+        if old == self.name {
+            return self.save(lib);
+        }
+        if old.to_lowercase() == self.name.to_lowercase() {
+            if old_p.exists() {
+                // Through a temporary name: a disk that ignores case may
+                // not take a rename that only changes capitals.
+                let tmp = old_p.with_extension("json.renaming");
+                fs::rename(&old_p, &tmp)?;
+                if let Err(e) = fs::rename(&tmp, &new_p) {
+                    let _ = fs::rename(&tmp, &old_p);
+                    return Err(e.into());
+                }
+            }
+            return self.save(lib);
+        }
+        self.save(lib)?;
+        if old_p.exists() {
+            fs::remove_file(&old_p)?;
+        }
         Ok(())
     }
 
@@ -819,7 +876,14 @@ pub fn export(
         let stale: Vec<String> = previous.difference(&w.written).cloned().collect();
         let mut by_dir: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for relp in &stale {
-            let target = dest.join(relp);
+            // The list comes from a file on the card, which could be damaged
+            // or edited by hand: only plain paths inside the card are used.
+            let Some(target) = inside_card(dest, relp) else {
+                w.report.warnings.push(format!(
+                    "Skipped {relp} in the card's file list: it's not on the card"
+                ));
+                continue;
+            };
             if target.exists() {
                 w.report.removed += 1;
                 w.report.planned.push(format!("remove {relp}"));

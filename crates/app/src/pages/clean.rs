@@ -1463,8 +1463,10 @@ impl RomApp {
             RichText::new(
                 "Merge keeps one copy and gives it the other's tags, play history and artwork. \
                  It keeps the copy that's already named, unless only the other one matches the \
-                 official list. Trash moves the ROM that couldn't be renamed to the Trash. \
-                 Either way nothing is deleted until you empty the Trash.",
+                 official list. Two different files that both match the list, or that both \
+                 don't, may be different games, so Merge leaves those alone. Trash moves the \
+                 ROM that couldn't be renamed to the Trash. Either way nothing is deleted \
+                 until you empty the Trash.",
             )
             .weak(),
         );
@@ -1472,10 +1474,15 @@ impl RomApp {
         let idle = !self.busy();
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(idle, egui::Button::new(RichText::new("Merge all").strong()))
+                .add_enabled(
+                    idle && list.iter().any(|c| c.can_merge()),
+                    egui::Button::new(RichText::new("Merge all").strong()),
+                )
+                .on_disabled_hover_text("None of these can be merged safely")
                 .clicked()
             {
-                action = Some((list.clone(), Resolution::Merge));
+                let mergeable = list.iter().filter(|c| c.can_merge()).cloned().collect();
+                action = Some((mergeable, Resolution::Merge));
             }
             if ui
                 .add_enabled(idle, egui::Button::new("Move all to Trash"))
@@ -1501,8 +1508,13 @@ impl RomApp {
             let what = match &c.holder {
                 None => "A file that isn't in the library has this name.",
                 Some(_) if c.same_content => "Identical to the ROM that has the name.",
+                Some(_) if !c.can_merge() => {
+                    "A different file has the name, and it may be a different game, so Merge \
+                     leaves both alone."
+                }
                 Some(_) if c.keeps_holder() => {
-                    "A different file has the name; merge keeps that one."
+                    "A different file has the name, and only that one matches the official \
+                     list; merge keeps it."
                 }
                 Some(_) => {
                     "A different, unlisted file has the name; merge keeps this one, which \
@@ -1512,7 +1524,7 @@ impl RomApp {
             ui.add(egui::Label::new(RichText::new(what).small()).wrap());
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(idle && c.holder.is_some(), egui::Button::new("Merge"))
+                    .add_enabled(idle && c.can_merge(), egui::Button::new("Merge"))
                     .clicked()
                 {
                     action = Some((vec![c.clone()], Resolution::Merge));
