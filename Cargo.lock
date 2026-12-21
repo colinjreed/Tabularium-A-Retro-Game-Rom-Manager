@@ -4349,7 +4349,7 @@ dependencies = [
 
 [[package]]
 name = "tabularium"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "eframe",
  "egui",
@@ -4368,7 +4368,7 @@ dependencies = [
 
 [[package]]
 name = "tabularium-core"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "chd",
  "crc32fast",

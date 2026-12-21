@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.6
 
 ### Added
 - **Collapsible sidebar.** The button beside the app's name narrows the
@@ -36,6 +36,10 @@
   short with "…" (the whole name shows on hover), rows wrap to fit, and
   the game list scrolls sideways instead of drawing over the panel.
 
+### Behind the scenes
+- `CLAUDE.md` holds working notes for AI coding sessions: how the project
+  is built, tested and released, and the open items from the code audit.
+
 ## 0.3.5
 
 ### Fixed
@@ -64,6 +68,8 @@
 - The Mac version is now built on one of GitHub's Intel Macs, which are
   easier to get than its Apple Silicon ones. It's still a universal app
   for both kinds of Mac.
+- Updated walkdir (3.1.1) and rusqlite (0.44), the libraries for reading
+  folders and the library database.
 
 ## 0.3.4
 
