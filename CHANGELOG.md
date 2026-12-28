@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.9
+
+### Behind the scenes
+- Updated two libraries (zip files and error messages) to their latest
+  versions.
+
 ## 0.3.8
 
 ### Fixed
