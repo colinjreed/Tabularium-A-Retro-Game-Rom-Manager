@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.9
+
+### Security
+- **Updated the library that talks to screen readers on Linux** (zbus),
+  after a security notice. Another program on the same computer could send
+  it a message that cut Tabularium off from the screen reader. Windows and
+  Mac versions don't use it.
+
+### Behind the scenes
+- Updated two libraries (zip files and error messages) to their latest
+  versions.
+
 ## 0.3.8
 
 ### Fixed
